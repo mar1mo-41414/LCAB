@@ -141,3 +141,10 @@
 - 日本系はアドフリくん=`Adfurikun`/`ADF*`、i-mobile=`Imobile*`、maio=`Maio*`、Zucks=`Zucks*`/`ZADN*`、AMoAd、AdGeneration=`ADG*`、Geniee=`GNAd*`、nend=`NAD*` (終了済みだが旧アプリに残る)。
 - 英語圏はAdColony、Fyber (旧Inneractive)、Tapjoy=`TJ*`、Amazon APS=`DTBAd*`、Verve/HyBid、VK広告 (旧myTarget)=`MTRG*`、Bigo Ads等。
 - `[SCAN]` のキーワードは大文字小文字を区別する部分一致です。フォーマット語 (`Splash`/`AppOpen`/`NativeAd`/`Fullscreen`) を併用すると、接頭辞付きクラスをブランド名なしでも拾えます。
+
+### 調査知見：MAX経由Mintegralの報酬条件と、Unity完了通知のタイミング
+
+- MAX経由Mintegralは表示VCが `MTGVideoBaseViewController`。自動クローズの既知プレフィックスに無いと素通りして最後まで再生されます。未知VCは閉じずに構造を1回ダンプする診断があるので、まずログの `skipping unrecognized presented controller` を確認します。
+- Mintegralの報酬はアダプタdelegateの `onVideoAdDismissed:...withConverted:` の値で決まります (公式アダプタ公開ソースで確認)。早期dismissだけでは `converted=NO` で報酬が付かないため、VCを閉じる対策と報酬成立の対策は分けて考えます。
+- Unity AdsをMAX経由でブロックする場合、完了通知をshow呼出しの中で同期的に送ると表示登録より先に報酬・終了が届き、ゲーム側で再生失敗扱いになるケースがあります。MAXブリッジデリゲートでは表示開始を即時、完了だけ遅らせる形にしています。直接利用・他メディエーションで成功している同期通知を一律に変えないでください。
+- アダプタのdelegate仕様はAppLovin公式の公開アダプタソース (AppLovin-MAX-SDK-iOS) で確認できます。ただしアプリ同梱のアダプタ版が古い場合、プロトコル世代が異なることがあります (Unity旧 `unityAdsShowComplete:withFinishState:` と新 `showDidComplete:with:` 等)。実機ログのメソッドダンプと照合してください。

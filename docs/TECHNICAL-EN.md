@@ -520,3 +520,42 @@ log and skip unknown controllers. Show still passes through, so an ad may be
 visible briefly. Networking, initialization, loading and banners are unchanged.
 Actual auto-close and item reward still need device verification. SDKs changing
 the delegate after show may need further investigation.
+
+## Mintegral rewarded ads and Unity Ads (via MAX) completion timing
+
+A MAX mediation rewarded log showed two outcomes depending on the serving
+network: the ad playing through to the end, or a playback-failure result.
+
+- **Mintegral**: the presented controller was `MTGVideoBaseViewController`,
+  which was not in the auto-close known-prefix list, so it was skipped as an
+  unrecognized controller and played in full. In AppLovin's open-source
+  adapter, `ALMintegralMediationAdapterRewardedDelegate` stores the
+  `converted` flag from
+  `onVideoAdDismissed:unitId:withConverted:withRewardInfo:` into
+  `grantedReward`, and only sends `didRewardUserWithReward:` from
+  `onVideoAdDidClosed:unitId:` when `grantedReward` is YES. An early dismiss
+  overwrites it with NO, so merely closing the VC grants no reward. The fix
+  adds `MTG` to the known prefixes and intercepts that delegate method to
+  force `converted` to YES. For direct Mintegral use, the show entry points
+  (`MTGRewardAdManager` / `MTGBidRewardAdManager`
+  `showVideoWithPlacementId:unitId:withRewardId:userId:delegate:viewController:`)
+  branch on a MAX bridge delegate: passthrough for MAX, otherwise block and
+  notify `onVideoAdShowSuccess:` -> `onVideoPlayCompleted:` ->
+  `onVideoAdDismissed:...withConverted:YES` -> `onVideoAdDidClosed:`.
+- **Unity Ads**: the legacy static show API was blocked and the MAX adapter
+  delegate received `unityAdsShowStart:` and
+  `unityAdsShowComplete:withFinishState:` (completed) synchronously inside the
+  show call, i.e. reward/hide arrived before MAX registered the display
+  (`didDisplayAd:`), which the game treated as a playback failure. When the
+  delegate is a MAX bridge (`AL` prefix etc.), start is now sent immediately
+  and completion is delayed by 2 seconds. The new-API `UADSRewardedAd` path
+  likewise sends `showDidReceiveReward:` and `showDidComplete:with:` to
+  delegates implementing `showDidStart:` (which of the two grants the reward
+  depends on adapter configuration, so both are sent).
+
+Unknown presented controllers are now dumped once (methods/properties/ivars)
+without being dismissed, to identify future networks from logs. The Simulator
+harness (`Tests/MintegralRewardedTests.m`) covers the Unity MAX-bridge delayed
+completion, Mintegral direct blocking and callback order, MAX bridge
+passthrough, and converted forcing. Device auto-close and reward delivery
+still need verification.

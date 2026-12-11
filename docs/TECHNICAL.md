@@ -499,3 +499,38 @@ AppLovinのリワードが残るログでは、MARewardedAdのshow各入口はPA
 診断ログを残してスキップします。showは引き続き通すため数秒表示されることがあります。
 通信・初期化・ロード・バナーは変更しません。実際の自動終了と新規アイテムの報酬付与は
 実機未確認です。delegate差替えがshow後に起こるSDK等では再調査が必要です。
+
+## Mintegralリワードと、Unity Ads(MAX経由)の完了通知タイミング
+
+MAXメディエーションのリワードで、配信ネットワークによって「広告が最後まで流れる」
+場合と「再生失敗」になる場合が混在するログを確認しました。切り分け結果は次の通りです。
+
+- **Mintegral配信時**: 表示VCは`MTGVideoBaseViewController`で、自動クローズの既知
+  プレフィックスに`MTG`が無かったため`skipping unrecognized presented controller`で
+  素通りし、最後まで再生されていました。AppLovin公式アダプタの公開ソースでは、
+  `ALMintegralMediationAdapterRewardedDelegate`が
+  `onVideoAdDismissed:unitId:withConverted:withRewardInfo:`の`converted`を
+  `grantedReward`に保存し、`onVideoAdDidClosed:unitId:`で`grantedReward`がYESの
+  場合だけ`didRewardUserWithReward:`を送ります。早期dismissでは`converted=NO`で
+  上書きされるため、単にVCを閉じるだけでは報酬が付きません。対策として`MTG`を
+  既知プレフィックスに追加し、上記delegateメソッドを横取りして`converted`を常に
+  YESに強制します。あわせて、アプリがMintegralを直接使う場合の表示入口
+  (`MTGRewardAdManager` / `MTGBidRewardAdManager`の
+  `showVideoWithPlacementId:unitId:withRewardId:userId:delegate:viewController:`)も
+  MAXブリッジデリゲートで分岐し、直接利用時はブロックして
+  `onVideoAdShowSuccess:`→`onVideoPlayCompleted:`→
+  `onVideoAdDismissed:...withConverted:YES`→`onVideoAdDidClosed:`を順に通知します。
+- **Unity Ads配信時**: レガシー静的APIのshowをブロックし、MAXアダプタdelegateへ
+  `unityAdsShowStart:`と`unityAdsShowComplete:withFinishState:`(完了)をshow呼出しの
+  中で同期的に通知していました。表示登録(`didDisplayAd:`)より先に報酬・終了が届く
+  形になり、ゲーム側で再生失敗扱いになるケースを確認したため、delegateがMAX
+  ブリッジ(`AL`プレフィックス等)の場合は表示開始を即時、完了通知だけ2秒遅らせます。
+  新APIの`UADSRewardedAd`も同様に、`showDidStart:`実装delegateには
+  `showDidReceiveReward:`と`showDidComplete:with:`を送る形に改めました
+  (どちらで報酬を送るかはアダプタ側設定で切り替わるため両方送ります)。
+
+未知の提示中VCについては、閉じずにクラス構造(メソッド/プロパティ/ivar)を1回だけ
+ダンプするよう診断を追加しました。Simulatorハーネス
+(`Tests/MintegralRewardedTests.m`)で、Unity MAXブリッジの遅延完了、Mintegral直接
+利用のブロックと通知順序、MAXブリッジのパススルー、`converted`強制を確認済みです。
+実機での自動終了と報酬付与は未確認です。
