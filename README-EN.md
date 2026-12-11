@@ -54,8 +54,9 @@ would crash the app, so this is done dynamically instead.
 ## Install
 
 Download the latest `LCAdBlocker.dylib` from the [Releases](../../releases) page and add it as an
-injected dylib in LiveContainer's per-app tweak settings. Pushing a tag triggers GitHub Actions to
-build automatically and publish `LCAdBlocker.dylib` to the Releases page.
+injected dylib in LiveContainer's per-app tweak settings. The latest build under verification
+lives in the `dev` prerelease, which GitHub Actions rebuilds and replaces on every push to
+main. Version tags mark milestone releases.
 
 ### Build from source
 

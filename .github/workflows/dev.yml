@@ -1,0 +1,62 @@
+name: Dev build
+
+# mainへのpushごとにdevプレリリースのLCAdBlocker.dylibを置き換える。
+# バージョンタグは節目の正式リリース用に残し、日常の検証配布はdevで行う。
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dev-build
+  cancel-in-progress: true
+
+jobs:
+  build-and-publish-dev:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install ldid
+        run: brew install ldid
+
+      - name: Install Theos
+        run: |
+          THEOS_DIR="$HOME/theos"
+          git clone --recursive https://github.com/theos/theos.git "$THEOS_DIR"
+          echo "THEOS=$THEOS_DIR" >> "$GITHUB_ENV"
+
+      - name: Build (release)
+        run: make FINALPACKAGE=1
+
+      - name: Locate build artifact
+        id: artifact
+        run: |
+          DYLIB_PATH=$(find .theos/obj -maxdepth 1 -name "LCAdBlocker.dylib")
+          if [ -z "$DYLIB_PATH" ]; then
+            echo "LCAdBlocker.dylib not found under .theos/obj" >&2
+            exit 1
+          fi
+          echo "path=$DYLIB_PATH" >> "$GITHUB_OUTPUT"
+
+      - name: Publish dev prerelease (replace asset)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          NOTES="dev build from ${GITHUB_SHA} ($(git log -1 --format=%s))"
+          if gh release view dev >/dev/null 2>&1; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/dev" \
+              -f sha="${GITHUB_SHA}" -F force=true >/dev/null
+            gh release upload dev "${{ steps.artifact.outputs.path }}" --clobber
+            gh release edit dev --title "dev" --notes "$NOTES" --prerelease
+          else
+            gh release create dev "${{ steps.artifact.outputs.path }}" \
+              --target "${GITHUB_SHA}" \
+              --title "dev" \
+              --notes "$NOTES" \
+              --prerelease
+          fi

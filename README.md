@@ -51,8 +51,9 @@ LiveContainer上で動くiOSアプリに注入し、アプリ内広告のうち�
 ## インストール
 
 [Releases](../../releases)から最新の`LCAdBlocker.dylib`をダウンロードし、
-LiveContainerの対象アプリのTweak設定で注入対象に追加してください。タグをpushすると
-GitHub Actionsが自動でビルドし、Releasesページに`LCAdBlocker.dylib`が公開されます。
+LiveContainerの対象アプリのTweak設定で注入対象に追加してください。検証中の最新版は
+`dev`プレリリースに置かれ、mainへのpushごとにGitHub Actionsが自動でビルドして
+差し替えます。バージョンタグは節目の正式リリースです。
 
 ### ソースからビルドする場合
 
