@@ -542,20 +542,23 @@ network: the ad playing through to the end, or a playback-failure result.
   branch on a MAX bridge delegate: passthrough for MAX, otherwise block and
   notify `onVideoAdShowSuccess:` -> `onVideoPlayCompleted:` ->
   `onVideoAdDismissed:...withConverted:YES` -> `onVideoAdDidClosed:`.
-- **Unity Ads**: the legacy static show API was blocked and the MAX adapter
-  delegate received `unityAdsShowStart:` and
-  `unityAdsShowComplete:withFinishState:` (completed) synchronously inside the
-  show call, i.e. reward/hide arrived before MAX registered the display
-  (`didDisplayAd:`), which the game treated as a playback failure. When the
-  delegate is a MAX bridge (`AL` prefix etc.), start is now sent immediately
-  and completion is delayed by 2 seconds. The new-API `UADSRewardedAd` path
-  likewise sends `showDidReceiveReward:` and `showDidComplete:with:` to
-  delegates implementing `showDidStart:` (which of the two grants the reward
-  depends on adapter configuration, so both are sent).
+- **Unity Ads**: the legacy static show API was blocked with fake start/
+  completion callbacks to the MAX adapter delegate, but the game still
+  treated it as a playback failure even when completion was delayed until
+  after MAX registered the display (`didDisplayAd:`), as confirmed on
+  device. Blocking the presentation itself does not work on this path, so
+  when the delegate is a MAX bridge (`AL` prefix etc.) the show now passes
+  through for a real presentation and auto-close dismisses it. An early
+  dismiss reports finish state "skipped", so the adapter delegate's
+  `unityAdsShowComplete:withFinishState:` (legacy protocol) and
+  `showDidComplete:with:` (new protocol) are intercepted to always force
+  "completed". The new-API `UADSRewardedAd` likewise passes through for MAX
+  bridges; direct use still blocks and sends `showDidReceiveReward:` plus
+  `showDidComplete:with:`.
 
 Unknown presented controllers are now dumped once (methods/properties/ivars)
 without being dismissed, to identify future networks from logs. The Simulator
-harness (`Tests/MintegralRewardedTests.m`) covers the Unity MAX-bridge delayed
-completion, Mintegral direct blocking and callback order, MAX bridge
-passthrough, and converted forcing. Device auto-close and reward delivery
-still need verification.
+harness (`Tests/MintegralRewardedTests.m`) covers Unity MAX-bridge passthrough
+and finish-state forcing, Unity direct blocking, Mintegral direct blocking and
+callback order, MAX bridge passthrough, and converted forcing. Device
+auto-close and reward delivery still need verification.

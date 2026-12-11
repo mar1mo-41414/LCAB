@@ -19,6 +19,7 @@ static const char *const kTypesDouble = "v@:d"; // CGFloatはarm64ではdouble(6
 static const char *const kTypesIdArgArg = "@@:@@"; // initWithX:andY:のようなid返り値のinitializer用
 static const char *const kTypesArgArgBoolArg = "v@:@@B@"; // Mintegral delegateのonVideoAdDismissed:unitId:withConverted:withRewardInfo:用
 static const char *const kTypesSixArgs = "v@:@@@@@@"; // Mintegral showVideoWithPlacementId:...(オブジェクト引数6個)用
+static const char *const kTypesArgInteger = "v@:@q"; // Unity Ads delegateの完了通知(placementId/ad + finishState)用
 
 // 診断ヘルパー(定義は本ファイル後方)。実機でクラス構造が未知のSDKを調査する際に使う。
 static void ABLogAllMethods(NSString *className);
@@ -678,10 +679,11 @@ static void ABMAXAutoDismissPresentedViewController(void) {
         // 直接呼んで報酬報告処理そのものを起動する(上記ABMAXForceRewardCompletionIfPossible
         // 参照)。avPlayerが使える広告フォーマットならシークも追加で試す。
         ABMAXForceRewardCompletionIfPossible(top);
-        // プレイアブル(UnityAds.WebViewContainerViewController)は上記のVC自身の
-        // フラグ・メソッドを一切持たないため、代わりにinitializerフックで捕まえておいた
-        // ALUnityAdsRewardedDelegateへ直接showDidReceiveReward:等を送り込む。
-        if ([topClassName rangeOfString:@"WebViewContainer"].location != NSNotFound) {
+        // Unity AdsのVC(プレイアブルのWebViewContainer・動画VCとも)は上記のVC自身の
+        // フラグ・メソッドを持たないため、代わりにinitializerフックで捕まえておいた
+        // ALUnityAdsRewardedDelegateへ直接完了通知を送り込む。dismissでSDK自身が送る
+        // 完了通知は状態強制フックで「完了」に寄せられるため、重なっても報酬は成立する。
+        if ([topClassName hasPrefix:@"UnityAds."] || [topClassName hasPrefix:@"_TtC8UnityAds"]) {
             ABMAXTryForceUnityAdsRewardedDelegateCompletion();
         }
         if (!ABMAXTrySeekVideoNearEndAndClose(top)) {
@@ -824,6 +826,8 @@ static void AB_MARewardedAd_ShowAdForPlacementCustomData_Passthrough(id self, SE
 /// 送り込んで報酬を成立させる。1個の広告フローにつき1個のインスタンスという前提で、
 /// 直近1個だけを強参照で保持する(複数の広告が同時に飛ぶことは想定していない)。
 static id ABCapturedUnityAdsRewardedDelegate = nil;
+/// レガシー静的APIをパススルーした際のplacementId。delegateへ完了を強制送信する際に使う。
+static id ABCapturedUnityAdsPlacementId = nil;
 
 static IMP ABOriginalALUnityAdsRewardedDelegateInitIMP = NULL;
 static id AB_ALUnityAdsRewardedDelegate_initWithParentAdapter_andNotify(id self, SEL _cmd, id parentAdapter, id notify) {
@@ -850,6 +854,32 @@ static void ABMAXTryForceUnityAdsRewardedDelegateCompletion(void) {
     ABCallSelectorWithZeroFilledArgs(ABCapturedUnityAdsRewardedDelegate, NSSelectorFromString(@"showDidStart:"));
     ABCallSelectorWithZeroFilledArgs(ABCapturedUnityAdsRewardedDelegate, NSSelectorFromString(@"showDidReceiveReward:"));
     ABCallSelectorWithZeroFilledArgs(ABCapturedUnityAdsRewardedDelegate, NSSelectorFromString(@"showDidComplete:with:"));
+    // 旧プロトコル(unityAdsShowComplete:withFinishState:)のアダプタ向け。自動クローズの
+    // dismissでSDK自身が完了通知を送らない場合の保険として、捕捉済みplacementIdで送る。
+    // SDK側の通知と重なった場合はアダプタ/MAX側の二重付与抑止に委ねる(ログで確認する)。
+    ABCallDelegate1ThenInteger(ABCapturedUnityAdsRewardedDelegate,
+                               NSSelectorFromString(@"unityAdsShowComplete:withFinishState:"),
+                               ABCapturedUnityAdsPlacementId, 2 /* kUnityAdsFinishStateCompleted */);
+}
+
+/// MAX経由Unity Adsの報酬成立。表示はパススルーして実表示させ、自動クローズで早期に
+/// dismissするとSDKは完了状態「スキップ」で通知してくるため、アダプタdelegateの完了通知を
+/// 横取りして状態を常に「完了」に強制する(Mintegralのconverted強制と同じ考え方)。
+/// 表示自体をブロックして偽通知する方式は、完了通知を遅らせてもゲーム側で再生失敗扱いに
+/// なるケースを実機で確認したため、MAX経由では採用しない。
+static IMP ABOriginalALUnityAdsShowCompleteLegacyIMP = NULL;
+static void AB_ALUnityAdsRewardedDelegate_unityAdsShowComplete(id self, SEL _cmd, id placementId, NSInteger finishState) {
+    ABDebugLog(@"[AUTOCLOSE] ALUnityAdsRewardedDelegate unityAdsShowComplete finishState=%ld -> forcing Completed", (long)finishState);
+    if (ABOriginalALUnityAdsShowCompleteLegacyIMP) {
+        ((void (*)(id, SEL, id, NSInteger))ABOriginalALUnityAdsShowCompleteLegacyIMP)(self, _cmd, placementId, 2 /* kUnityAdsFinishStateCompleted */);
+    }
+}
+static IMP ABOriginalALUnityAdsShowDidCompleteIMP = NULL;
+static void AB_ALUnityAdsRewardedDelegate_showDidComplete(id self, SEL _cmd, id ad, NSInteger finishState) {
+    ABDebugLog(@"[AUTOCLOSE] ALUnityAdsRewardedDelegate showDidComplete finishState=%ld -> forcing Completed", (long)finishState);
+    if (ABOriginalALUnityAdsShowDidCompleteIMP) {
+        ((void (*)(id, SEL, id, NSInteger))ABOriginalALUnityAdsShowDidCompleteIMP)(self, _cmd, ad, 2 /* UADSShowFinishStateCompleted */);
+    }
 }
 
 static void ABInstallMAXRewardedAutoClose(void) {
@@ -874,6 +904,18 @@ static void ABInstallMAXRewardedAutoClose(void) {
     if (unityDelegateCls) {
         ABLogSwizzle(@"ALUnityAdsRewardedDelegate.initWithParentAdapter:andNotify: (capture)",
                      ABSwizzleInstanceMethodKeepingOriginal(unityDelegateCls, NSSelectorFromString(@"initWithParentAdapter:andNotify:"), (IMP)AB_ALUnityAdsRewardedDelegate_initWithParentAdapter_andNotify, kTypesIdArgArg, &ABOriginalALUnityAdsRewardedDelegateInitIMP));
+        // 完了状態の強制。アダプタの世代で旧/新どちらのプロトコルか変わるため、
+        // 実装している方だけをフックする(無い方を試みるとNGログが毎回出る)。
+        SEL legacyCompleteSel = NSSelectorFromString(@"unityAdsShowComplete:withFinishState:");
+        if ([unityDelegateCls instancesRespondToSelector:legacyCompleteSel]) {
+            ABLogSwizzle(@"ALUnityAdsRewardedDelegate.unityAdsShowComplete:withFinishState: (force Completed)",
+                         ABSwizzleInstanceMethodKeepingOriginal(unityDelegateCls, legacyCompleteSel, (IMP)AB_ALUnityAdsRewardedDelegate_unityAdsShowComplete, kTypesArgInteger, &ABOriginalALUnityAdsShowCompleteLegacyIMP));
+        }
+        SEL newCompleteSel = NSSelectorFromString(@"showDidComplete:with:");
+        if ([unityDelegateCls instancesRespondToSelector:newCompleteSel]) {
+            ABLogSwizzle(@"ALUnityAdsRewardedDelegate.showDidComplete:with: (force Completed)",
+                         ABSwizzleInstanceMethodKeepingOriginal(unityDelegateCls, newCompleteSel, (IMP)AB_ALUnityAdsRewardedDelegate_showDidComplete, kTypesArgInteger, &ABOriginalALUnityAdsShowDidCompleteIMP));
+        }
     }
 
     // Mintegral経由のMAXリワード用。delegate生成より前にフックしておく必要があるため、
@@ -945,16 +987,23 @@ static void AB_UADSInterstitialAd_show_delegate(id self, SEL _cmd, id viewContro
 /// self.delegateを探す必要はない。新APIのUADSRewardedShowDelegateは
 /// showDidStart:/showDidReceiveReward:/showDidComplete:with:で、MAXアダプタの
 /// ALUnityAdsRewardedDelegateもこれを実装する(AppLovin公式アダプタの公開ソースで確認)。
-/// showDidReceiveReward:とshowDidComplete:with:のどちらで報酬を送るかはアダプタ側の
-/// shouldAlwaysRewardUser設定で切り替わるため、両方送る(MAX側で二重付与は抑止される)。
-/// 旧プロトコル(unityAdsShowStart:等)しか実装しないdelegateには従来の候補通知を使う。
+/// MAXブリッジ経由では表示を止めずパススルーし、自動クローズ+完了状態強制に委ねる
+/// (ブロック+偽通知では再生失敗扱いになるケースを実機で確認)。直接利用では
+/// showDidReceiveReward:とshowDidComplete:with:の両方を送る(どちらで報酬を送るかは
+/// 受け手側設定で切り替わるため)。旧プロトコルしか実装しないdelegateには候補通知を使う。
+static IMP ABOriginalUADSRewardedAdShowDelegateIMP = NULL;
 static void AB_UADSRewardedAd_show_delegate(id self, SEL _cmd, id viewController, id delegate) {
+    if (ABDelegateLooksLikeMAXBridge(delegate)) {
+        ABDebugLog(@"[AUTOCLOSE] UADSRewardedAd show:delegate: PASSTHROUGH (MAX bridging delegate %@)", NSStringFromClass([delegate class]));
+        if (ABOriginalUADSRewardedAdShowDelegateIMP) {
+            ((void (*)(id, SEL, id, id))ABOriginalUADSRewardedAdShowDelegateIMP)(self, _cmd, viewController, delegate);
+        }
+        return;
+    }
     ABLogBlocked(self, _cmd);
     if ([delegate respondsToSelector:NSSelectorFromString(@"showDidStart:")]) {
         ABCallDelegate1(delegate, NSSelectorFromString(@"showDidStart:"), self);
-        // MAXブリッジ経由では完了通知を遅らせる(レガシー静的APIと同じ理由)。
-        NSTimeInterval delay = ABDelegateLooksLikeMAXBridge(delegate) ? 2.0 : 0.0;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
             ABCallDelegate1(delegate, NSSelectorFromString(@"showDidReceiveReward:"), self);
             ABCallDelegate1ThenInteger(delegate, NSSelectorFromString(@"showDidComplete:with:"), self, 2 /* UADSShowFinishStateCompleted */);
         });
@@ -987,20 +1036,20 @@ static void AB_ISUnityAdsAdapter_showInterstitial(id self, SEL _cmd, id vc, id c
 /// +show:placementId:showDelegate: (v40@0:8@16@24@32)を確認。
 /// Swift内部で別のshowへ直接委譲される場合、options付きのObjC入口のフックだけでは
 /// 捕捉できない。ロード/初期化には触れず、この表示入口自体を止める。
+static IMP ABOriginalUnityAdsShowPlacementShowDelegateIMP = NULL;
 static void AB_UnityAdsClass_show_placementId_showDelegate(id self, SEL _cmd, id viewController, id placementId, id showDelegate) {
-    ABLogBlocked(self, _cmd);
     if (ABDelegateLooksLikeMAXBridge(showDelegate)) {
-        // MAXアダプタ(ALUnityAdsRewardedDelegate)経由の場合、show呼出しの中で同期的に
-        // 完了まで通知すると、MAX側の表示登録より先に報酬・終了が届いて報酬報告が
-        // 取り消され、ゲーム側で「再生失敗」扱いになるケースを実機で確認した。
-        // 表示開始は即時、完了だけ遅らせて短時間視聴した形にする。
-        ABDebugLog(@"[REWARD]   UnityAds showDelegate is MAX bridge %@, delaying completion", NSStringFromClass([showDelegate class]));
-        ABCallDelegate1(showDelegate, NSSelectorFromString(@"unityAdsShowStart:"), placementId);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            ABCallDelegate1ThenInteger(showDelegate, NSSelectorFromString(@"unityAdsShowComplete:withFinishState:"), placementId, 2 /* kUnityAdsShowCompletionStateCompleted */);
-        });
+        // MAXアダプタ(ALUnityAdsRewardedDelegate)経由。表示をブロックして偽通知する方式は、
+        // 完了通知を遅らせて表示登録の後にしてもゲーム側で「再生失敗」扱いになるケースを
+        // 実機で確認したため、表示はパススルーして自動クローズ+完了状態強制に委ねる。
+        ABDebugLog(@"[AUTOCLOSE] UnityAds show:placementId:showDelegate: PASSTHROUGH (MAX bridging delegate %@)", NSStringFromClass([showDelegate class]));
+        ABCapturedUnityAdsPlacementId = placementId;
+        if (ABOriginalUnityAdsShowPlacementShowDelegateIMP) {
+            ((void (*)(id, SEL, id, id, id))ABOriginalUnityAdsShowPlacementShowDelegateIMP)(self, _cmd, viewController, placementId, showDelegate);
+        }
         return;
     }
+    ABLogBlocked(self, _cmd);
     // showから戻った後、メインキューで正規の開始→完了を一度ずつ通知する。
     // placementIdとdelegateはブロックで保持する。クリック/ロード完了は捏造しない。
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -1020,19 +1069,20 @@ static void AB_UnityAdsClass_show_placementId_showDelegate(id self, SEL _cmd, id
 /// unityAdsShowComplete:withFinishState:(表示完了)の順で送ることで実機での報酬付与を確認した。
 /// finishStateの正しい値(UnityAdsFinishStateのenum)は未確証のため、候補値0/1/2を順に送る。
 /// ivar名`_strongDelegate`はSDKバージョン依存の可能性があるため存在確認してから使う。
+static IMP ABOriginalUnityAdsShowPlacementOptionsShowDelegateIMP = NULL;
 static void AB_UnityAdsClass_show_placementId_options_showDelegate(id self, SEL _cmd, id viewController, id placementId, id options, id showDelegate) {
-    ABLogBlocked(self, _cmd);
     if (ABDelegateLooksLikeMAXBridge(showDelegate)) {
-        // MAXアダプタ(ALUnityAdsRewardedDelegate)経由。optionsなし版と同理由で、
-        // 表示開始は即時通知し、完了通知だけ遅らせる。候補セレクタの総当たりや
+        // MAXアダプタ(ALUnityAdsRewardedDelegate)経由。optionsなし版と同理由で表示は
+        // パススルーし、自動クローズ+完了状態強制に委ねる。候補セレクタの総当たりや
         // _strongDelegate経路はこのdelegateには不要なため行わない。
-        ABDebugLog(@"[REWARD]   UnityAds showDelegate is MAX bridge %@, delaying completion", NSStringFromClass([showDelegate class]));
-        ABCallDelegate1(showDelegate, NSSelectorFromString(@"unityAdsShowStart:"), placementId);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            ABCallDelegate1ThenInteger(showDelegate, NSSelectorFromString(@"unityAdsShowComplete:withFinishState:"), placementId, 2 /* kUnityAdsFinishStateCompleted */);
-        });
+        ABDebugLog(@"[AUTOCLOSE] UnityAds show:placementId:options:showDelegate: PASSTHROUGH (MAX bridging delegate %@)", NSStringFromClass([showDelegate class]));
+        ABCapturedUnityAdsPlacementId = placementId;
+        if (ABOriginalUnityAdsShowPlacementOptionsShowDelegateIMP) {
+            ((void (*)(id, SEL, id, id, id, id))ABOriginalUnityAdsShowPlacementOptionsShowDelegateIMP)(self, _cmd, viewController, placementId, options, showDelegate);
+        }
         return;
     }
+    ABLogBlocked(self, _cmd);
     ABCallDelegate1(showDelegate, NSSelectorFromString(@"unityAdsShowStart:"), placementId);
     ABCallDelegate1ThenInteger(showDelegate, NSSelectorFromString(@"unityAdsShowComplete:withState:"), placementId, 2 /* kUnityShowCompletionStateCompleted */);
     ABCallDelegate1(showDelegate, NSSelectorFromString(@"unityAdsShowComplete:"), placementId);
@@ -1879,8 +1929,9 @@ void ABInstallThirdPartyAdHooks(void) {
     // サフィックス探索で別の同名クラスを先に拾って成功キャッシュに入れる問題も避ける。
     ABLogSwizzle(@"_TtC8UnityAds18UADSInterstitialAd.show:delegate:",
                  ABSwizzleInstanceMethod(@"_TtC8UnityAds18UADSInterstitialAd", NSSelectorFromString(@"show:delegate:"), (IMP)AB_UADSInterstitialAd_show_delegate, kTypesArgArg));
+    // MAXブリッジ経由では元のshowへパススルーするため、元IMPを保持する版を使う。
     ABLogSwizzle(@"UADSRewardedAd.show:delegate:",
-                 ABSwizzleInstanceMethod(@"UADSRewardedAd", NSSelectorFromString(@"show:delegate:"), (IMP)AB_UADSRewardedAd_show_delegate, kTypesArgArg));
+                 ABSwizzleInstanceMethodKeepingOriginal(NSClassFromString(@"UADSRewardedAd"), NSSelectorFromString(@"show:delegate:"), (IMP)AB_UADSRewardedAd_show_delegate, kTypesArgArg, &ABOriginalUADSRewardedAdShowDelegateIMP));
     ABInstallHideBannerHookSet(@"UADSBannerView",
                                (IMP)AB_UADSBannerView_didMoveToWindow, &ABOriginalUADSBannerViewDidMoveToWindowIMP,
                                (IMP)AB_UADSBannerView_setHidden, &ABOriginalUADSBannerViewSetHiddenIMP,
@@ -1901,12 +1952,15 @@ void ABInstallThirdPartyAdHooks(void) {
     // UnityAdsクラス自体はSwift実装のためランタイム上の名前がSDKバージョンでマングルされうる
     // (実測値: `_TtC8UnityAds8UnityAds`)ためサフィックス一致で解決する。
     // optionsなしの入口も個別にフックする(Swift内部呼出しはObjCの別入口を通るとは限らない)。
+    // MAXブリッジ経由では元のshowへパススルーするため、メタクラスに対して元IMP保持版を使う。
+    Class unityAdsCls = ABFindClassBySuffix(@"UnityAds");
+    Class unityAdsMetaCls = unityAdsCls ? object_getClass(unityAdsCls) : nil;
     ABLogSwizzle(@"*UnityAds(class).show:placementId:showDelegate:",
-                 ABSwizzleClassMethodBySuffix(@"UnityAds", NSSelectorFromString(@"show:placementId:showDelegate:"), (IMP)AB_UnityAdsClass_show_placementId_showDelegate, kTypesArgArgArg));
+                 ABSwizzleInstanceMethodKeepingOriginal(unityAdsMetaCls, NSSelectorFromString(@"show:placementId:showDelegate:"), (IMP)AB_UnityAdsClass_show_placementId_showDelegate, kTypesArgArgArg, &ABOriginalUnityAdsShowPlacementShowDelegateIMP));
     ABLogSwizzle(@"*UnityAds(class).show:placementId:options:",
                  ABSwizzleClassMethodBySuffix(@"UnityAds", NSSelectorFromString(@"show:placementId:options:"), (IMP)AB_NoOp_WithArgArgArg, kTypesArgArgArg));
     ABLogSwizzle(@"*UnityAds(class).show:placementId:options:showDelegate:",
-                 ABSwizzleClassMethodBySuffix(@"UnityAds", NSSelectorFromString(@"show:placementId:options:showDelegate:"), (IMP)AB_UnityAdsClass_show_placementId_options_showDelegate, kTypesArgArgArgArg));
+                 ABSwizzleInstanceMethodKeepingOriginal(unityAdsMetaCls, NSSelectorFromString(@"show:placementId:options:showDelegate:"), (IMP)AB_UnityAdsClass_show_placementId_options_showDelegate, kTypesArgArgArgArg, &ABOriginalUnityAdsShowPlacementOptionsShowDelegateIMP));
 
     // Smaato (Appodealのメディエーション先の一つ)
     ABLogSwizzle(@"SMAInterstitial.showFromViewController:",

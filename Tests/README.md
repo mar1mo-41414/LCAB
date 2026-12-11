@@ -160,9 +160,10 @@ Build `Tests/MintegralRewardedTests.m` in place of `Tests/UnityAdsShowTests.m`
 in the Simulator command above, using a separate executable output name. It
 mocks the UnityAds class entry, an `AL`-prefixed MAX bridge delegate,
 `MTGRewardAdManager` / `MTGBidRewardAdManager`, the MAX Mintegral adapter
-delegate and a game-side Mintegral delegate. It verifies: Unity completion is
-delayed (not synchronous) for MAX bridge delegates with completed state `2`;
-Mintegral direct show is blocked with ordered
+delegate and a game-side Mintegral delegate. It verifies: Unity MAX bridge
+show passes through with no fake callbacks and the adapter delegate's finish
+state is forced to completed `2`; Unity direct show is blocked with ordered
+start/complete callbacks; Mintegral direct show is blocked with ordered
 showSuccess/playCompleted/dismissed(converted)/didClosed callbacks; MAX bridge
 show passes through; the adapter delegate's `converted` flag is forced to YES;
 nil delegates do not present or crash.
@@ -170,5 +171,6 @@ nil delegates do not present or crash.
 On device, expect `MTGVideoBaseViewController` to be auto-closed instead of
 skipped as unrecognized, `[AUTOCLOSE] ... onVideoAdDismissed converted=NO ->
 forcing YES` for Mintegral-served rewarded ads, and Unity-served rewarded ads
-to complete about 2 seconds after the tap. Verify reward delivery and return
-to normal UI for both networks, including a second reward request.
+to present briefly, auto-close, and log `unityAdsShowComplete finishState=...
+-> forcing Completed`. Verify reward delivery and return to normal UI for both
+networks, including a second reward request.

@@ -521,16 +521,18 @@ MAXメディエーションのリワードで、配信ネットワークによ�
   `onVideoAdShowSuccess:`→`onVideoPlayCompleted:`→
   `onVideoAdDismissed:...withConverted:YES`→`onVideoAdDidClosed:`を順に通知します。
 - **Unity Ads配信時**: レガシー静的APIのshowをブロックし、MAXアダプタdelegateへ
-  `unityAdsShowStart:`と`unityAdsShowComplete:withFinishState:`(完了)をshow呼出しの
-  中で同期的に通知していました。表示登録(`didDisplayAd:`)より先に報酬・終了が届く
-  形になり、ゲーム側で再生失敗扱いになるケースを確認したため、delegateがMAX
-  ブリッジ(`AL`プレフィックス等)の場合は表示開始を即時、完了通知だけ2秒遅らせます。
-  新APIの`UADSRewardedAd`も同様に、`showDidStart:`実装delegateには
-  `showDidReceiveReward:`と`showDidComplete:with:`を送る形に改めました
-  (どちらで報酬を送るかはアダプタ側設定で切り替わるため両方送ります)。
+  開始・完了を偽通知していましたが、完了通知を表示登録(`didDisplayAd:`)の後まで
+  遅らせてもゲーム側で再生失敗扱いになることを実機で確認しました。表示自体を
+  止める方式がこの経路では成立しないため、delegateがMAXブリッジ(`AL`
+  プレフィックス等)の場合は表示をパススルーして実表示させ、自動クローズで閉じます。
+  早期dismissではSDKが完了状態「スキップ」で通知してくるため、アダプタdelegateの
+  `unityAdsShowComplete:withFinishState:`(旧プロトコル)と`showDidComplete:with:`
+  (新プロトコル)を横取りして状態を常に「完了」に強制します。新APIの
+  `UADSRewardedAd`もMAXブリッジ経由ではパススルーし、直接利用では従来通り
+  ブロックして`showDidReceiveReward:`と`showDidComplete:with:`を送ります。
 
 未知の提示中VCについては、閉じずにクラス構造(メソッド/プロパティ/ivar)を1回だけ
 ダンプするよう診断を追加しました。Simulatorハーネス
-(`Tests/MintegralRewardedTests.m`)で、Unity MAXブリッジの遅延完了、Mintegral直接
-利用のブロックと通知順序、MAXブリッジのパススルー、`converted`強制を確認済みです。
-実機での自動終了と報酬付与は未確認です。
+(`Tests/MintegralRewardedTests.m`)で、Unity MAXブリッジのパススルーと完了状態強制、
+Unity直接利用のブロック、Mintegral直接利用のブロックと通知順序、MAXブリッジの
+パススルー、`converted`強制を確認済みです。実機での自動終了と報酬付与は未確認です。

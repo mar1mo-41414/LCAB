@@ -1,6 +1,7 @@
 // iOS Simulator regression harness; see Tests/README.md.
 // Covers Mintegral rewarded (direct + MAX adapter converted forcing) and
-// Unity Ads legacy show with a MAX bridge delegate (delayed completion).
+// Unity Ads legacy show (MAX bridge passthrough + finish-state forcing,
+// direct use blocked with callbacks).
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
@@ -12,6 +13,8 @@ static NSUInteger originalMTGBidCalls;
 
 // Suffix-matched by the UnityAds class-method hooks.
 @interface MockUnityAds : NSObject
++ (void)show:(id)vc placementId:(id)placementId options:(id)options showDelegate:(id)delegate;
++ (void)show:(id)vc placementId:(id)placementId showDelegate:(id)delegate;
 @end
 @implementation MockUnityAds
 + (void)show:(id)vc placementId:(id)placementId options:(id)options showDelegate:(id)delegate {
@@ -27,9 +30,27 @@ static NSUInteger originalMTGBidCalls;
 @property(nonatomic, strong) NSMutableArray *events;
 @property(nonatomic, assign) NSInteger finishState;
 - (instancetype)initWithParentAdapter:(id)parentAdapter andNotify:(id)delegate;
+- (void)unityAdsShowComplete:(NSString *)placementId withFinishState:(NSInteger)state;
 @end
 @implementation ALUnityAdsRewardedDelegate
 - (instancetype)initWithParentAdapter:(id)parentAdapter andNotify:(id)delegate {
+    if ((self = [super init])) _events = [NSMutableArray array];
+    return self;
+}
+- (void)unityAdsShowStart:(NSString *)placementId { [self.events addObject:@"start"]; }
+- (void)unityAdsShowComplete:(NSString *)placementId withFinishState:(NSInteger)state {
+    self.finishState = state;
+    [self.events addObject:@"complete"];
+}
+@end
+
+// Game-side Unity delegate mock (direct SDK use, no AL prefix).
+@interface GameUnityDelegate : NSObject
+@property(nonatomic, strong) NSMutableArray *events;
+@property(nonatomic, assign) NSInteger finishState;
+@end
+@implementation GameUnityDelegate
+- (instancetype)init {
     if ((self = [super init])) _events = [NSMutableArray array];
     return self;
 }
@@ -115,17 +136,26 @@ int main(void) {
         ABInstallThirdPartyAdHooks();
         ABInstallThirdPartyAdHooks(); // idempotent retry
 
-        // Unity Ads via MAX bridge: start is immediate, completion is delayed
-        // so MAX can register the display before reward/hide arrive.
+        // Unity Ads via MAX bridge: show passes through to the SDK (auto-close
+        // dismisses the presented controller); no fake callbacks are sent.
         ALUnityAdsRewardedDelegate *unityDelegate =
             [[ALUnityAdsRewardedDelegate alloc] initWithParentAdapter:nil andNotify:nil];
         [MockUnityAds show:nil placementId:@"p1" options:nil showDelegate:unityDelegate];
-        NSCAssert(originalUnityCalls == 0, @"Unity show must be blocked");
-        NSCAssert(([unityDelegate.events isEqual:@[@"start"]]), @"start must be immediate, completion delayed");
-        RunLoopFor(0.3);
-        NSCAssert(unityDelegate.events.count == 1, @"completion must not arrive synchronously");
-        NSCAssert(WaitForEventCount(unityDelegate.events, 2, 3.0), @"delayed completion must arrive");
-        NSCAssert(([unityDelegate.events isEqual:@[@"start", @"complete"]] && unityDelegate.finishState == 2),
+        NSCAssert(originalUnityCalls == 1, @"Unity MAX bridge show must pass through");
+        RunLoopFor(0.2);
+        NSCAssert(unityDelegate.events.count == 0, @"no fake callbacks for MAX bridge show");
+
+        // Early dismiss reports finishState=Skipped(1) from the SDK; the adapter
+        // delegate hook must force Completed(2) so the reward is granted.
+        [unityDelegate unityAdsShowComplete:@"p1" withFinishState:1];
+        NSCAssert(unityDelegate.finishState == 2, @"finishState must be forced to Completed");
+
+        // Unity Ads direct use: show is blocked, delegate gets start -> complete.
+        GameUnityDelegate *gameUnityDelegate = [GameUnityDelegate new];
+        [MockUnityAds show:nil placementId:@"p2" showDelegate:gameUnityDelegate];
+        NSCAssert(originalUnityCalls == 1, @"Unity direct show must be blocked");
+        NSCAssert(WaitForEventCount(gameUnityDelegate.events, 2, 1.0), @"direct callbacks must arrive");
+        NSCAssert(([gameUnityDelegate.events isEqual:@[@"start", @"complete"]] && gameUnityDelegate.finishState == 2),
                   @"expected start -> complete(completed)");
 
         // Mintegral direct use: show is blocked, delegate gets the full
