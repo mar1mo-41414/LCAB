@@ -709,12 +709,14 @@ static void ABMAXAutoDismissPresentedViewController(void) {
         // 直接呼んで報酬報告処理そのものを起動する(上記ABMAXForceRewardCompletionIfPossible
         // 参照)。avPlayerが使える広告フォーマットならシークも追加で試す。
         ABMAXForceRewardCompletionIfPossible(top);
-        // Unity AdsのVC(プレイアブルのWebViewContainer・動画VCとも)は上記のVC自身の
+        // プレイアブル(UnityAds.WebViewContainerViewController)は上記のVC自身の
         // フラグ・メソッドを持たないため、代わりにinitializerフックで捕まえておいた
-        // ALUnityAdsRewardedDelegateへ直接完了通知を送り込む。dismissでSDK自身が送る
-        // 完了通知は状態強制フックで「完了」に寄せられるため、重なっても報酬は成立する。
-        if ([topClassName hasPrefix:@"UnityAds."] || [topClassName hasPrefix:@"_TtC8UnityAds"] ||
-            [topClassName hasPrefix:@"UADS"]) {
+        // ALUnityAdsRewardedDelegateへ直接完了通知を送り込む。
+        // 動画VC(UADSViewController等)では早期に完了通知を送ると、表示直後の終了扱いで
+        // MAX側の報酬報告が取り消され再生失敗になるケースを実機で確認したため送らない。
+        // dismiss時にSDK自身が送る完了通知(エラー/スキップ状態)を状態強制フックで
+        // 「完了」に寄せる形に委ねる。
+        if ([topClassName rangeOfString:@"WebViewContainer"].location != NSNotFound) {
             ABMAXTryForceUnityAdsRewardedDelegateCompletion();
         }
         // Mintegralは外部dismissだとアダプタdelegateへdismissed/closed通知が来ず、
@@ -914,6 +916,14 @@ static void AB_ALUnityAdsRewardedDelegate_unityAdsShowComplete(id self, SEL _cmd
         ((void (*)(id, SEL, id, NSInteger))ABOriginalALUnityAdsShowCompleteLegacyIMP)(self, _cmd, placementId, 2 /* kUnityAdsFinishStateCompleted */);
     }
 }
+/// unityAdsShowStart:は素通ししつつ、SDK自身の表示開始タイミングをログに残す。
+static IMP ABOriginalALUnityAdsShowStartIMP = NULL;
+static void AB_ALUnityAdsRewardedDelegate_unityAdsShowStart(id self, SEL _cmd, id placementId) {
+    ABDebugLog(@"[AUTOCLOSE] ALUnityAdsRewardedDelegate unityAdsShowStart placementId=%@", placementId);
+    if (ABOriginalALUnityAdsShowStartIMP) {
+        ((void (*)(id, SEL, id))ABOriginalALUnityAdsShowStartIMP)(self, _cmd, placementId);
+    }
+}
 static IMP ABOriginalALUnityAdsShowDidCompleteIMP = NULL;
 static void AB_ALUnityAdsRewardedDelegate_showDidComplete(id self, SEL _cmd, id ad, NSInteger finishState) {
     ABDebugLog(@"[AUTOCLOSE] ALUnityAdsRewardedDelegate showDidComplete finishState=%ld -> forcing Completed", (long)finishState);
@@ -946,6 +956,11 @@ static void ABInstallMAXRewardedAutoClose(void) {
                      ABSwizzleInstanceMethodKeepingOriginal(unityDelegateCls, NSSelectorFromString(@"initWithParentAdapter:andNotify:"), (IMP)AB_ALUnityAdsRewardedDelegate_initWithParentAdapter_andNotify, kTypesIdArgArg, &ABOriginalALUnityAdsRewardedDelegateInitIMP));
         // 完了状態の強制。アダプタの世代で旧/新どちらのプロトコルか変わるため、
         // 実装している方だけをフックする(無い方を試みるとNGログが毎回出る)。
+        SEL legacyStartSel = NSSelectorFromString(@"unityAdsShowStart:");
+        if ([unityDelegateCls instancesRespondToSelector:legacyStartSel]) {
+            ABLogSwizzle(@"ALUnityAdsRewardedDelegate.unityAdsShowStart: (log)",
+                         ABSwizzleInstanceMethodKeepingOriginal(unityDelegateCls, legacyStartSel, (IMP)AB_ALUnityAdsRewardedDelegate_unityAdsShowStart, kTypesArg, &ABOriginalALUnityAdsShowStartIMP));
+        }
         SEL legacyCompleteSel = NSSelectorFromString(@"unityAdsShowComplete:withFinishState:");
         if ([unityDelegateCls instancesRespondToSelector:legacyCompleteSel]) {
             ABLogSwizzle(@"ALUnityAdsRewardedDelegate.unityAdsShowComplete:withFinishState: (force Completed)",
