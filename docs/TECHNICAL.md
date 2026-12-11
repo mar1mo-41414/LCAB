@@ -531,6 +531,14 @@ MAXメディエーションのリワードで、配信ネットワークによ�
   `UADSRewardedAd`もMAXブリッジ経由ではパススルーし、直接利用では従来通り
   ブロックして`showDidReceiveReward:`と`showDidComplete:with:`を送ります。
 
+実機確認で、Unity Adsの表示VCはObjCブリッジ名`UADSViewController`であり、
+`UnityAds.`接頭辞では未知VCとして素通りすることが分かりました。既知プレフィックスに
+`UADS`を追加しています。またMintegralは自動クローズの外部dismissではアダプタdelegateへ
+`onVideoAdDismissed:...`が来ず、終了通知が届かないままゲームUIがフリーズするケースを
+確認したため、閉じた後に通知が来ていなければこちらから
+`onVideoAdDismissed:...withConverted:YES`と`onVideoAdDidClosed:unitId:`を送る保険を
+追加しました。
+
 未知の提示中VCについては、閉じずにクラス構造(メソッド/プロパティ/ivar)を1回だけ
 ダンプするよう診断を追加しました。Simulatorハーネス
 (`Tests/MintegralRewardedTests.m`)で、Unity MAXブリッジのパススルーと完了状態強制、

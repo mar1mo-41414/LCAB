@@ -556,6 +556,14 @@ network: the ad playing through to the end, or a playback-failure result.
   bridges; direct use still blocks and sends `showDidReceiveReward:` plus
   `showDidComplete:with:`.
 
+Device testing showed the Unity Ads presented controller is the ObjC-bridged
+`UADSViewController`, which the `UnityAds.` prefix missed and left unclosed;
+`UADS` is now a known prefix. Mintegral also does not call the adapter
+delegate's `onVideoAdDismissed:...` on an external dismiss, leaving the game
+UI frozen without a hide notification, so if no dismissed callback arrives
+after auto-close, LCAB now sends `onVideoAdDismissed:...withConverted:YES`
+and `onVideoAdDidClosed:unitId:` itself.
+
 Unknown presented controllers are now dumped once (methods/properties/ivars)
 without being dismissed, to identify future networks from logs. The Simulator
 harness (`Tests/MintegralRewardedTests.m`) covers Unity MAX-bridge passthrough

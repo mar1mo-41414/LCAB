@@ -465,6 +465,33 @@ static void AB_MAX_ShowAdForPlacementCustomData_NoReward(id self, SEL _cmd, id p
 #pragma mark   限り、showはブロックせず元の実装に任せ、SDK自身がdidDisplayAd:を呼んだ直後に
 #pragma mark   広告ViewControllerを自動で閉じる方式に切り替える。
 
+/// Mintegral(MAX経由)のアダプタdelegate捕捉と、dismissed通知の到達確認。
+/// 捕捉自体はABInstallMintegralMAXRewardedHooks側のinitializerフックで行う。
+static id ABCapturedMintegralRewardedDelegate = nil;
+static BOOL ABMintegralDismissedCallbackSeen = NO;
+
+/// 自動クローズでMintegralのVCを閉じた後、SDKからアダプタdelegateへ
+/// onVideoAdDismissed:...が来ていなければ、こちらからdismissed(converted=YES)と
+/// onVideoAdDidClosed:を送って報酬・終了通知を成立させる。placementId/unitIdは
+/// アダプタ側では報酬判定に使われない想定のためnilで送る。
+static void ABMAXTryForceMintegralRewardedDelegateCompletion(void) {
+    if (ABMintegralDismissedCallbackSeen) {
+        ABDebugLog(@"[AUTOCLOSE] Mintegral dismissed callback already seen, no force needed");
+        return;
+    }
+    if (!ABCapturedMintegralRewardedDelegate) {
+        ABDebugLog(@"[AUTOCLOSE] no captured ALMintegralMediationAdapterRewardedDelegate instance to force-complete");
+        return;
+    }
+    ABDebugLog(@"[AUTOCLOSE] forcing Mintegral dismissed/closed callbacks to adapter delegate");
+    SEL dismissedSel = NSSelectorFromString(@"onVideoAdDismissed:unitId:withConverted:withRewardInfo:");
+    if ([ABCapturedMintegralRewardedDelegate respondsToSelector:dismissedSel]) {
+        ((void (*)(id, SEL, id, id, BOOL, id))objc_msgSend)(ABCapturedMintegralRewardedDelegate, dismissedSel, nil, nil, YES, nil);
+    }
+    ABCallDelegate2(ABCapturedMintegralRewardedDelegate,
+                    NSSelectorFromString(@"onVideoAdDidClosed:unitId:"), nil, nil);
+}
+
 /// handleCloseButtonに応答すればそれを呼び(SDK正規の「閉じるボタンが押された」ハンドラ)、
 /// なければdismissViewControllerAnimated:にフォールバックする。既に画面から外れていれば
 /// (view.windowがnil)何もしない。AVPlayerシークが使えないクラス(プレイアブル等)や、
@@ -586,8 +613,11 @@ static void ABMAXAutoDismissPresentedViewController(void) {
         // このVCが最前面にpresentされるため、既知の広告VCとして自動クローズ対象にする。
         // 報酬はALMintegralMediationAdapterRewardedDelegate側のconverted強制で成立させる
         // (ABInstallMintegralMAXRewardedHooks参照)。
+        // UADSはUnity AdsのObjCブリッジ名(UADSViewControllerを実機で確認)。
+        // UnityAds.接頭辞だけでは当たらず未知VCとして素通りしたため追加した。
         BOOL knownAdController = [name hasPrefix:@"AL"] || [name hasPrefix:@"PAG"] ||
             [name hasPrefix:@"UnityAds."] || [name hasPrefix:@"_TtC8UnityAds"] ||
+            [name hasPrefix:@"UADS"] ||
             [name hasPrefix:@"Moloco"] || [name hasPrefix:@"MTG"];
         if (!knownAdController) {
             ABDebugLog(@"[AUTOCLOSE] skipping unrecognized presented controller %@", name);
@@ -683,8 +713,18 @@ static void ABMAXAutoDismissPresentedViewController(void) {
         // フラグ・メソッドを持たないため、代わりにinitializerフックで捕まえておいた
         // ALUnityAdsRewardedDelegateへ直接完了通知を送り込む。dismissでSDK自身が送る
         // 完了通知は状態強制フックで「完了」に寄せられるため、重なっても報酬は成立する。
-        if ([topClassName hasPrefix:@"UnityAds."] || [topClassName hasPrefix:@"_TtC8UnityAds"]) {
+        if ([topClassName hasPrefix:@"UnityAds."] || [topClassName hasPrefix:@"_TtC8UnityAds"] ||
+            [topClassName hasPrefix:@"UADS"]) {
             ABMAXTryForceUnityAdsRewardedDelegateCompletion();
+        }
+        // Mintegralは外部dismissだとアダプタdelegateへdismissed/closed通知が来ず、
+        // MAXからゲームへ終了通知が届かないままUIがフリーズするケースを実機で確認した。
+        // 閉じた後に通知が来ていなければ、こちらからdismissed(converted=YES)→closedを送る。
+        if ([topClassName hasPrefix:@"MTG"]) {
+            ABMintegralDismissedCallbackSeen = NO;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                ABMAXTryForceMintegralRewardedDelegateCompletion();
+            });
         }
         if (!ABMAXTrySeekVideoNearEndAndClose(top)) {
             // scheduleReportRewardTaskIfNeededが内部でタイマー(reportRewardTimer)を
@@ -1302,8 +1342,6 @@ static void AB_GFPRewardedAd_show(id self, SEL _cmd, id vc) {
 /// このdelegateメソッドを横取りしてconvertedを常にYESに強制する。表示VC自体は
 /// MTGプレフィックスで既知の広告VCとして自動クローズ対象にしている
 /// (ABMAXAutoDismissPresentedViewController参照)。
-static id ABCapturedMintegralRewardedDelegate = nil;
-
 static IMP ABOriginalALMintegralRewardedDelegateInitIMP = NULL;
 static id AB_ALMintegralRewardedDelegate_initWithParentAdapter_andNotify(id self, SEL _cmd, id parentAdapter, id notify) {
     id result = self;
@@ -1317,9 +1355,20 @@ static id AB_ALMintegralRewardedDelegate_initWithParentAdapter_andNotify(id self
 
 static IMP ABOriginalALMintegralOnVideoAdDismissedIMP = NULL;
 static void AB_ALMintegral_onVideoAdDismissed(id self, SEL _cmd, id placementId, id unitId, BOOL converted, id rewardInfo) {
+    ABMintegralDismissedCallbackSeen = YES;
     ABDebugLog(@"[AUTOCLOSE] ALMintegralMediationAdapterRewardedDelegate onVideoAdDismissed converted=%@ -> forcing YES", converted ? @"YES" : @"NO");
     if (ABOriginalALMintegralOnVideoAdDismissedIMP) {
         ((void (*)(id, SEL, id, id, BOOL, id))ABOriginalALMintegralOnVideoAdDismissedIMP)(self, _cmd, placementId, unitId, YES, rewardInfo);
+    }
+}
+
+/// onVideoAdDidClosed:は報酬・終了通知の発火点。外部dismissで呼ばれるかどうかの
+/// 確認用に、素通ししつつログだけ残す。
+static IMP ABOriginalALMintegralOnVideoAdDidClosedIMP = NULL;
+static void AB_ALMintegral_onVideoAdDidClosed(id self, SEL _cmd, id placementId, id unitId) {
+    ABDebugLog(@"[AUTOCLOSE] ALMintegralMediationAdapterRewardedDelegate onVideoAdDidClosed");
+    if (ABOriginalALMintegralOnVideoAdDidClosedIMP) {
+        ((void (*)(id, SEL, id, id))ABOriginalALMintegralOnVideoAdDidClosedIMP)(self, _cmd, placementId, unitId);
     }
 }
 
@@ -1329,6 +1378,8 @@ static void ABInstallMintegralMAXRewardedHooks(void) {
                  ABSwizzleInstanceMethodKeepingOriginal(delegateCls, NSSelectorFromString(@"initWithParentAdapter:andNotify:"), (IMP)AB_ALMintegralRewardedDelegate_initWithParentAdapter_andNotify, kTypesIdArgArg, &ABOriginalALMintegralRewardedDelegateInitIMP));
     ABLogSwizzle(@"ALMintegralMediationAdapterRewardedDelegate.onVideoAdDismissed:unitId:withConverted:withRewardInfo: (force converted)",
                  ABSwizzleInstanceMethodKeepingOriginal(delegateCls, NSSelectorFromString(@"onVideoAdDismissed:unitId:withConverted:withRewardInfo:"), (IMP)AB_ALMintegral_onVideoAdDismissed, kTypesArgArgBoolArg, &ABOriginalALMintegralOnVideoAdDismissedIMP));
+    ABLogSwizzle(@"ALMintegralMediationAdapterRewardedDelegate.onVideoAdDidClosed:unitId: (log)",
+                 ABSwizzleInstanceMethodKeepingOriginal(delegateCls, NSSelectorFromString(@"onVideoAdDidClosed:unitId:"), (IMP)AB_ALMintegral_onVideoAdDidClosed, kTypesArgArg, &ABOriginalALMintegralOnVideoAdDidClosedIMP));
 }
 
 /// Mintegral本体の表示入口。MTGRewardAdManager(ウォーターフォール)と

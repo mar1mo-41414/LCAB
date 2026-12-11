@@ -66,7 +66,9 @@ static NSUInteger originalMTGBidCalls;
 @interface ALMintegralMediationAdapterRewardedDelegate : NSObject
 @property(nonatomic, assign) BOOL recordedConverted;
 @property(nonatomic, assign) BOOL dismissedCalled;
+@property(nonatomic, assign) BOOL didClosedCalled;
 - (instancetype)initWithParentAdapter:(id)parentAdapter andNotify:(id)delegate;
+- (void)onVideoAdDidClosed:(NSString *)placementId unitId:(NSString *)unitId;
 @end
 @implementation ALMintegralMediationAdapterRewardedDelegate
 - (instancetype)initWithParentAdapter:(id)parentAdapter andNotify:(id)delegate {
@@ -75,6 +77,9 @@ static NSUInteger originalMTGBidCalls;
 - (void)onVideoAdDismissed:(NSString *)placementId unitId:(NSString *)unitId withConverted:(BOOL)converted withRewardInfo:(id)rewardInfo {
     self.dismissedCalled = YES;
     self.recordedConverted = converted;
+}
+- (void)onVideoAdDidClosed:(NSString *)placementId unitId:(NSString *)unitId {
+    self.didClosedCalled = YES;
 }
 @end
 
@@ -184,6 +189,8 @@ int main(void) {
         [adapterDelegate onVideoAdDismissed:@"p" unitId:@"u" withConverted:NO withRewardInfo:nil];
         NSCAssert(adapterDelegate.dismissedCalled && adapterDelegate.recordedConverted,
                   @"converted must be forced to YES");
+        [adapterDelegate onVideoAdDidClosed:@"p" unitId:@"u"];
+        NSCAssert(adapterDelegate.didClosedCalled, @"didClosed log hook must pass through");
 
         // Bidding manager direct show is blocked the same way; nil delegate is safe.
         MTGBidRewardAdManager *bidManager = [MTGBidRewardAdManager new];
