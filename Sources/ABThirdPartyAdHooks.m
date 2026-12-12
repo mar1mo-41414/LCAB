@@ -549,24 +549,55 @@ static void ABMAXForceRewardCompletionIfPossible(UIViewController *top) {
     }
 }
 
-/// 本物のAVPlayerに直接アクセスできる場合(ALBaseVideoViewController系)のみの追加施策。
-/// tokyo.plott.tesの実機では毎回nilだった(HTML/MRAIDテンプレート広告のため)が、他の
-/// 広告フォーマットでは効く可能性があるため残す。成功すればYESを返す。
-static BOOL ABMAXTrySeekVideoNearEndAndClose(UIViewController *top) {
-    if (![top respondsToSelector:@selector(avPlayer)]) {
-        return NO;
+/// View階層からAVPlayerを探す。Unity AdsのUADSViewControllerは薄いコンテナで、
+/// 動画ViewはcurrentViews配下にぶら下がるため、VC自身のavPlayerでは届かない。
+static AVPlayer *_Nullable ABFindAVPlayerInView(UIView *view) {
+    if (!view) {
+        return nil;
     }
-    id playerObj = ((id (*)(id, SEL))objc_msgSend)(top, @selector(avPlayer));
-    if (![playerObj isKindOfClass:[AVPlayer class]]) {
-        ABDebugLog(@"[AUTOCLOSE] avPlayer is not AVPlayer: %@", playerObj ? NSStringFromClass([playerObj class]) : @"nil");
-        return NO;
+    if ([view.layer isKindOfClass:[AVPlayerLayer class]]) {
+        AVPlayer *player = ((AVPlayerLayer *)view.layer).player;
+        if (player) {
+            return player;
+        }
     }
-    AVPlayer *player = (AVPlayer *)playerObj;
+    for (CALayer *sublayer in view.layer.sublayers) {
+        if ([sublayer isKindOfClass:[AVPlayerLayer class]] && ((AVPlayerLayer *)sublayer).player) {
+            return ((AVPlayerLayer *)sublayer).player;
+        }
+    }
+    for (NSString *getterName in @[@"avPlayer", @"player"]) {
+        SEL getter = NSSelectorFromString(getterName);
+        if ([view respondsToSelector:getter]) {
+            id playerObj = ((id (*)(id, SEL))objc_msgSend)(view, getter);
+            if ([playerObj isKindOfClass:[AVPlayer class]]) {
+                return (AVPlayer *)playerObj;
+            }
+        }
+    }
+    for (UIView *subview in view.subviews) {
+        AVPlayer *found = ABFindAVPlayerInView(subview);
+        if (found) {
+            return found;
+        }
+    }
+    return nil;
+}
+
+static void ABMAXSeekPlayerNearEnd(AVPlayer *player, UIViewController *top, NSInteger attempt) {
     AVPlayerItem *item = player.currentItem;
     CMTime duration = item ? item.duration : kCMTimeInvalid;
     if (!item || !CMTIME_IS_VALID(duration) || CMTimeGetSeconds(duration) <= 0) {
-        ABDebugLog(@"[AUTOCLOSE] avPlayer.currentItem.duration not ready yet");
-        return NO;
+        if (attempt < 3) {
+            ABDebugLog(@"[AUTOCLOSE] avPlayer.currentItem.duration not ready yet, retry %ld", (long)attempt);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                ABMAXSeekPlayerNearEnd(player, top, attempt + 1);
+            });
+        } else {
+            ABDebugLog(@"[AUTOCLOSE] avPlayer duration never became ready, closing as fallback");
+            ABMAXCloseIfStillPresented(top);
+        }
+        return;
     }
     double durationSeconds = CMTimeGetSeconds(duration);
     double backOffSeconds = MIN(0.3, durationSeconds * 0.1);
@@ -581,6 +612,33 @@ static BOOL ABMAXTrySeekVideoNearEndAndClose(UIViewController *top) {
             ABMAXCloseIfStillPresented(top);
         });
     }];
+}
+
+/// 本物のAVPlayerにアクセスできる場合の追加施策。VC自身のavPlayer
+/// (ALBaseVideoViewController系)か、View階層内のAVPlayerLayer(Unity Ads等)から探す。
+/// 動画を終端近くまでシークしてSDK自身に視聴完了と判断させる。状態強制だけでは
+/// 報酬が通らないケース(視聴時間・サーバー検証)への対策。成功すればYESを返す。
+static BOOL ABMAXTrySeekVideoNearEndAndClose(UIViewController *top) {
+    AVPlayer *player = nil;
+    if ([top respondsToSelector:@selector(avPlayer)]) {
+        id playerObj = ((id (*)(id, SEL))objc_msgSend)(top, @selector(avPlayer));
+        if ([playerObj isKindOfClass:[AVPlayer class]]) {
+            player = (AVPlayer *)playerObj;
+        }
+    }
+    if (!player) {
+        player = ABFindAVPlayerInView(top.view);
+    }
+    if (!player) {
+        ABDebugLog(@"[AUTOCLOSE] no AVPlayer found under %@", NSStringFromClass([top class]));
+        return NO;
+    }
+    ABDebugLog(@"[AUTOCLOSE] found AVPlayer under %@", NSStringFromClass([top class]));
+    ABMAXSeekPlayerNearEnd(player, top, 0);
+    // シークが効かず広告が残り続ける場合の最終フォールバック。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        ABMAXCloseIfStillPresented(top);
+    });
     return YES;
 }
 
@@ -924,6 +982,15 @@ static void AB_ALUnityAdsRewardedDelegate_unityAdsShowStart(id self, SEL _cmd, i
         ((void (*)(id, SEL, id))ABOriginalALUnityAdsShowStartIMP)(self, _cmd, placementId);
     }
 }
+/// unityAdsShowFailed:...も素通ししつつログに残す。dismiss時にSDKが完了と失敗の
+/// どちらを送ってくるかで切り分けが変わるため。
+static IMP ABOriginalALUnityAdsShowFailedIMP = NULL;
+static void AB_ALUnityAdsRewardedDelegate_unityAdsShowFailed(id self, SEL _cmd, id placementId, id error, id message) {
+    ABDebugLog(@"[AUTOCLOSE] ALUnityAdsRewardedDelegate unityAdsShowFailed placementId=%@ error=%@ message=%@", placementId, error, message);
+    if (ABOriginalALUnityAdsShowFailedIMP) {
+        ((void (*)(id, SEL, id, id, id))ABOriginalALUnityAdsShowFailedIMP)(self, _cmd, placementId, error, message);
+    }
+}
 static IMP ABOriginalALUnityAdsShowDidCompleteIMP = NULL;
 static void AB_ALUnityAdsRewardedDelegate_showDidComplete(id self, SEL _cmd, id ad, NSInteger finishState) {
     ABDebugLog(@"[AUTOCLOSE] ALUnityAdsRewardedDelegate showDidComplete finishState=%ld -> forcing Completed", (long)finishState);
@@ -960,6 +1027,11 @@ static void ABInstallMAXRewardedAutoClose(void) {
         if ([unityDelegateCls instancesRespondToSelector:legacyStartSel]) {
             ABLogSwizzle(@"ALUnityAdsRewardedDelegate.unityAdsShowStart: (log)",
                          ABSwizzleInstanceMethodKeepingOriginal(unityDelegateCls, legacyStartSel, (IMP)AB_ALUnityAdsRewardedDelegate_unityAdsShowStart, kTypesArg, &ABOriginalALUnityAdsShowStartIMP));
+        }
+        SEL legacyFailedSel = NSSelectorFromString(@"unityAdsShowFailed:withError:withMessage:");
+        if ([unityDelegateCls instancesRespondToSelector:legacyFailedSel]) {
+            ABLogSwizzle(@"ALUnityAdsRewardedDelegate.unityAdsShowFailed:withError:withMessage: (log)",
+                         ABSwizzleInstanceMethodKeepingOriginal(unityDelegateCls, legacyFailedSel, (IMP)AB_ALUnityAdsRewardedDelegate_unityAdsShowFailed, kTypesArgArgArg, &ABOriginalALUnityAdsShowFailedIMP));
         }
         SEL legacyCompleteSel = NSSelectorFromString(@"unityAdsShowComplete:withFinishState:");
         if ([unityDelegateCls instancesRespondToSelector:legacyCompleteSel]) {
