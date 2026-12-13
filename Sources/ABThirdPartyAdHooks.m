@@ -587,7 +587,15 @@ static AVPlayer *_Nullable ABFindAVPlayerInView(UIView *view) {
 static void ABMAXSeekPlayerNearEnd(AVPlayer *player, UIViewController *top, NSInteger attempt) {
     AVPlayerItem *item = player.currentItem;
     CMTime duration = item ? item.duration : kCMTimeInvalid;
-    if (!item || !CMTIME_IS_VALID(duration) || CMTimeGetSeconds(duration) <= 0) {
+    // CMTIME_IS_VALID はkCMTimeIndefinite(長さ未確定でまだバッファ中)にもYESを返し、
+    // そのままCMTimeGetSeconds()に渡すとNaNになる。NaN <= 0は常にfalseなので、この
+    // チェックをCMTIME_IS_VALIDのままにしているとindefinite durationがすり抜けて
+    // 後続のCMTime計算が全てNaN/不正値になり、seekToTime:に渡した瞬間に
+    // 「Seeking is not possible to time {INVALID}」でクラッシュする(実機確認: Will it
+    // Crush)。indefinite/±infinityを確実に弾くCMTIME_IS_NUMERICを使い、保険として
+    // isnan/isinfも明示的にチェックする。
+    double durationSeconds = CMTIME_IS_NUMERIC(duration) ? CMTimeGetSeconds(duration) : NAN;
+    if (!item || isnan(durationSeconds) || isinf(durationSeconds) || durationSeconds <= 0) {
         if (attempt < 3) {
             ABDebugLog(@"[AUTOCLOSE] avPlayer.currentItem.duration not ready yet, retry %ld", (long)attempt);
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -599,7 +607,6 @@ static void ABMAXSeekPlayerNearEnd(AVPlayer *player, UIViewController *top, NSIn
         }
         return;
     }
-    double durationSeconds = CMTimeGetSeconds(duration);
     double backOffSeconds = MIN(0.3, durationSeconds * 0.1);
     CMTime nearEnd = CMTimeSubtract(duration, CMTimeMakeWithSeconds(backOffSeconds, duration.timescale));
     ABDebugLog(@"[AUTOCLOSE] seeking AVPlayer to near end (duration=%.2fs)", durationSeconds);
