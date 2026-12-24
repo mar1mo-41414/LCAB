@@ -16,21 +16,15 @@ concurrency:
 
 jobs:
   build-and-publish-dev:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0 # Tweakのバージョンをタグから作るため
 
-      - name: Install ldid
-        run: brew install ldid
-
-      - name: Install Theos
-        run: |
-          THEOS_DIR="$HOME/theos"
-          git clone --recursive https://github.com/theos/theos.git "$THEOS_DIR"
-          echo "THEOS=$THEOS_DIR" >> "$GITHUB_ENV"
+      - name: Set up Theos
+        uses: ./.github/actions/setup-theos
 
       - name: Build (release)
         run: make FINALPACKAGE=1

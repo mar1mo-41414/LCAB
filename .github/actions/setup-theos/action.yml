@@ -1,0 +1,40 @@
+name: Set up Theos (Linux)
+description: Theos、Linux用iOSツールチェーン、iOS SDKを固定バージョンで用意する
+
+# macOSランナーは割り当て待ちで失敗することがあるため、Linuxでビルドする。
+# 更新するときは、URL・コミットとSHA256を一緒に書き換える。
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v4
+      id: cache
+      with:
+        path: ~/theos
+        key: theos-linux-${{ runner.arch }}-${{ hashFiles('.github/actions/setup-theos/action.yml') }}
+
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        THEOS_COMMIT: 13c22376b5d83ff759c1993de0a861e673aa522b
+        TOOLCHAIN_URL: https://github.com/L1ghtmann/llvm-project/releases/download/test-210562a/iOSToolchain-x86_64.tar.xz
+        TOOLCHAIN_SHA256: a72a7a577e2fbe2838b6b5e9c72034fa7d114af96f0e1d4b016f18730ce4056e
+        SDK_URL: https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz
+        SDK_SHA256: 5e0fd3f01266cce4ce012d4a99b38eb56578fca40d09edc81cd83dee958202fb
+      run: |
+        set -euo pipefail
+        git clone --quiet https://github.com/theos/theos.git ~/theos
+        git -C ~/theos checkout --quiet "$THEOS_COMMIT"
+        git -C ~/theos submodule update --quiet --init --recursive --depth 1
+        cd "$RUNNER_TEMP"
+        curl -fsSL --retry 3 -o toolchain.tar.xz "$TOOLCHAIN_URL"
+        curl -fsSL --retry 3 -o sdk.tar.xz "$SDK_URL"
+        sha256sum --check --strict <<SUMS
+        $TOOLCHAIN_SHA256  toolchain.tar.xz
+        $SDK_SHA256  sdk.tar.xz
+        SUMS
+        mkdir -p ~/theos/toolchain ~/theos/sdks
+        tar -xJf toolchain.tar.xz -C ~/theos/toolchain
+        tar -xJf sdk.tar.xz -C ~/theos/sdks
+
+    - shell: bash
+      run: echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"

@@ -91,6 +91,7 @@
 
 - 変更後に `git diff --check` を実行し、影響範囲を確認します。
 - Theos/Apple SDKが利用できる場合は `make` または `make FINALPACKAGE=1` でビルドします。Simulator用ハーネスは `Tests/README.md` に従って実行します。
+- 配布物はGitHub ActionsのLinux環境 (clang 11 / iOS 16.5 SDK) でビルドします。手元のMacより古いため、iOS 17以降のAPIや新しい構文は、Macで通ってもCIで失敗します。新しいAPIが必要なら `NSClassFromString` 等で実行時に参照します。ツールとSDKの版は `.github/actions/setup-theos/action.yml` で固定しています。
 - 環境不足でビルドやテストができない場合は、**未実行と理由を明示**します。静的解析や差分チェックをビルド成功・実機成功と呼び替えません。
 - 新しい入口には、SDKなし、遅延登録、再インストール、元showの抑止、通知順序・回数、nil/未実装delegate等の回帰確認を追加します。
 - バナーは再表示要求、親・兄弟ビューへの非干渉、継承元メソッドが壊れていないことも確認します。
