@@ -1892,6 +1892,9 @@ AB_DEFINE_HIDE_BANNER_HOOK_SET_NO_REMOVE(AB_GADBannerView, ABOriginalGADBannerVi
 AB_DEFINE_HIDE_BANNER_HOOK_SET(AB_FBAdView, ABOriginalFBAdViewDidMoveToWindowIMP, ABOriginalFBAdViewSetHiddenIMP, ABOriginalFBAdViewLayoutSubviewsIMP, ABOriginalFBAdViewSetAlphaIMP)
 // LevelPlayの新バナー。外部制約を壊さないよう階層からは外さない。
 AB_DEFINE_HIDE_BANNER_HOOK_SET_NO_REMOVE(AB_LPMBannerAdView, ABOriginalLPMBannerAdViewDidMoveToWindowIMP, ABOriginalLPMBannerAdViewSetHiddenIMP, ABOriginalLPMBannerAdViewLayoutSubviewsIMP, ABOriginalLPMBannerAdViewSetAlphaIMP)
+// AdGeneration(ADG)。SDKが追加後にframeを設定し直すため、階層からは外さない。
+AB_DEFINE_HIDE_BANNER_HOOK_SET_NO_REMOVE(AB_ADGAdWebView, ABOriginalADGAdWebViewDidMoveToWindowIMP, ABOriginalADGAdWebViewSetHiddenIMP, ABOriginalADGAdWebViewLayoutSubviewsIMP, ABOriginalADGAdWebViewSetAlphaIMP)
+AB_DEFINE_HIDE_BANNER_HOOK_SET_NO_REMOVE(AB_ADGNativeTemplateBannerView, ABOriginalADGNativeTemplateBannerViewDidMoveToWindowIMP, ABOriginalADGNativeTemplateBannerViewSetHiddenIMP, ABOriginalADGNativeTemplateBannerViewLayoutSubviewsIMP, ABOriginalADGNativeTemplateBannerViewSetAlphaIMP)
 AB_DEFINE_HIDE_BANNER_HOOK_SET(AB_ISBannerView, ABOriginalISBannerViewDidMoveToWindowIMP, ABOriginalISBannerViewSetHiddenIMP, ABOriginalISBannerViewLayoutSubviewsIMP, ABOriginalISBannerViewSetAlphaIMP)
 AB_DEFINE_HIDE_BANNER_HOOK_SET(AB_MAAdView, ABOriginalMAAdViewDidMoveToWindowIMP, ABOriginalMAAdViewSetHiddenIMP, ABOriginalMAAdViewLayoutSubviewsIMP, ABOriginalMAAdViewSetAlphaIMP)
 AB_DEFINE_HIDE_BANNER_HOOK_SET(AB_IMBanner, ABOriginalIMBannerDidMoveToWindowIMP, ABOriginalIMBannerSetHiddenIMP, ABOriginalIMBannerLayoutSubviewsIMP, ABOriginalIMBannerSetAlphaIMP)
@@ -2253,6 +2256,19 @@ void ABInstallThirdPartyAdHooks(void) {
                                (IMP)AB_LPMBannerAdView_setHidden, &ABOriginalLPMBannerAdViewSetHiddenIMP,
                                (IMP)AB_LPMBannerAdView_layoutSubviews, &ABOriginalLPMBannerAdViewLayoutSubviewsIMP,
                                (IMP)AB_LPMBannerAdView_setAlpha, &ABOriginalLPMBannerAdViewSetAlphaIMP);
+
+    // AdGeneration(ADG): Web広告の本体はSwift実装。ネイティブ型バナーは別クラスで描画される。
+    ABInstallHideBannerHookSet(@"ADGSwift.ADGAdWebView",
+                               (IMP)AB_ADGAdWebView_didMoveToWindow, &ABOriginalADGAdWebViewDidMoveToWindowIMP,
+                               (IMP)AB_ADGAdWebView_setHidden, &ABOriginalADGAdWebViewSetHiddenIMP,
+                               (IMP)AB_ADGAdWebView_layoutSubviews, &ABOriginalADGAdWebViewLayoutSubviewsIMP,
+                               (IMP)AB_ADGAdWebView_setAlpha, &ABOriginalADGAdWebViewSetAlphaIMP);
+    ABInstallHideBannerHookSet(@"ADGNativeTemplateBannerView",
+                               (IMP)AB_ADGNativeTemplateBannerView_didMoveToWindow, &ABOriginalADGNativeTemplateBannerViewDidMoveToWindowIMP,
+                               (IMP)AB_ADGNativeTemplateBannerView_setHidden, &ABOriginalADGNativeTemplateBannerViewSetHiddenIMP,
+                               (IMP)AB_ADGNativeTemplateBannerView_layoutSubviews, &ABOriginalADGNativeTemplateBannerViewLayoutSubviewsIMP,
+                               (IMP)AB_ADGNativeTemplateBannerView_setAlpha, &ABOriginalADGNativeTemplateBannerViewSetAlphaIMP);
+
     ABInstallHideBannerHookSet(@"ISBannerView",
                                (IMP)AB_ISBannerView_didMoveToWindow, &ABOriginalISBannerViewDidMoveToWindowIMP,
                                (IMP)AB_ISBannerView_setHidden, &ABOriginalISBannerViewSetHiddenIMP,

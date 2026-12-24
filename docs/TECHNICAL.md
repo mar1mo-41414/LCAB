@@ -139,6 +139,17 @@ Unity統合特有の描画パス(推測)でUIKitの`hidden`を無視して表示
 - 余白をframe計算で直接作っているアプリ、バナー自身の固有の高さ制約で枠が決まるアプリでは
   余白が残ります
 
+### 広告が届く前の枠と、AdGeneration(ADG)
+
+枠を畳むきっかけは対応済みバナーがwindowに追加されることなので、広告が届く前や、届いた広告が
+未対応SDKのものだった場合は、枠がそのまま残ります。同じアプリの同じ枠でも、サーバーの指定に
+より毎回違うSDKの広告が入ることがあります。1台で成功しても、別の端末では別の経路を通ります。
+
+ADG 2.43.0は`ADGManagerViewController`のViewをアプリのコンテナに追加し、広告の受信後に
+その中へ`ADGSwift.ADGAdWebView`を追加します。Amazonの入札(TAM)を先に行う構成では、応答まで
+ページは空のままです。Web広告の本体とネイティブ型バナー(`ADGNativeTemplateBannerView`)を
+NO_REMOVE版でフックします。ADG対応はSimulatorの再現構造でのみ確認しており、実機は未確認です。
+
 ### 確認範囲
 
 - 実機: AppLovin MAXのバナーをStackView内の`UIControl`で囲み、`additionalSafeAreaInsets`で

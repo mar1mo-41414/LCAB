@@ -141,6 +141,18 @@ Implementation notes:
 - Space remains in apps that compute frames by hand, or whose slot height comes from the banner's
   own height constraint
 
+### Before an ad arrives, and AdGeneration (ADG)
+
+Collapsing is triggered when a supported banner is added to a window. Before an ad arrives, or when
+it comes from an unsupported SDK, the slot stays. The server can assign a different SDK to the same
+slot each time, so success on one device does not cover the path another device takes.
+
+ADG 2.43.0 adds the view of `ADGManagerViewController` to the app's container and adds
+`ADGSwift.ADGAdWebView` inside it once an ad is received. When Amazon bidding (TAM) runs first, the
+page stays empty until the response. The web ad view and the native banner template
+(`ADGNativeTemplateBannerView`) are hooked with the NO_REMOVE variant. ADG support has only been
+checked against a reproduced hierarchy in the simulator, not on a device.
+
 ### Verification scope
 
 - Device: in a real app that wraps an AppLovin MAX banner in a `UIControl` inside a stack view and

@@ -12,6 +12,13 @@
 @implementation GADBannerView
 @end
 
+// AdGeneration adds this view to its own plain container once an ad arrives.
+__attribute__((objc_runtime_name("_TtC8ADGSwift12ADGAdWebView")))
+@interface MockADGAdWebView : UIView
+@end
+@implementation MockADGAdWebView
+@end
+
 static NSInteger failures;
 static void Check(BOOL ok, NSString *label) {
     printf("%s %s\n", ok ? "PASS" : "FAIL", label.UTF8String);
@@ -119,6 +126,7 @@ static UIViewController *AdPage(Class bannerClass) {
 @property UIControl *background;
 @property NSLayoutConstraint *backgroundHeight;
 @property BOOL withoutBanner;
+@property UINavigationController *ads;
 @end
 @implementation StackHost
 - (void)viewDidLoad {
@@ -130,6 +138,7 @@ static UIViewController *AdPage(Class bannerClass) {
     [self.background addSubview:slot];
     UINavigationController *ads = [[UINavigationController alloc] initWithRootViewController:self.withoutBanner ? [UIViewController new] : AdPage(MAAdView.class)];
     ads.navigationBar.hidden = YES;
+    self.ads = ads;
     [self addChildViewController:ads];
     [slot addSubview:ads.view];
     Pin(ads.view, slot);
@@ -241,10 +250,25 @@ static UIViewController *AdPage(Class bannerClass) {
                 self.window.rootViewController = other;
                 [self wait:0.3 then:^{
                     Check(other.additionalSafeAreaInsets.bottom == 50 && !other.background.hidden, @"reappear: other instances of the class are unaffected");
-                    [self testHierarchies];
+                    [self testLateAdGenerationAd:other];
                 }];
             }];
         }];
+    }];
+}
+
+// The page is empty until the ad response arrives, then the SDK adds container > web view.
+- (void)testLateAdGenerationAd:(StackHost *)host {
+    UIView *page = host.ads.topViewController.view;
+    UIView *sdkContainer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 50)];
+    [page addSubview:sdkContainer];
+    MockADGAdWebView *ad = [[MockADGAdWebView alloc] initWithFrame:sdkContainer.bounds];
+    [ad addSubview:[[UIScrollView alloc] initWithFrame:ad.bounds]];
+    [sdkContainer addSubview:ad];
+    [self wait:1.3 then:^{
+        Check(ad.hidden && ad.superview == sdkContainer, @"AdGeneration: ad hidden, kept in its hierarchy");
+        Check(host.background.hidden && host.additionalSafeAreaInsets.bottom == 0 && CGRectGetMaxY(host.content.frame) == CGRectGetHeight(host.view.bounds), @"AdGeneration: slot collapses");
+        [self testHierarchies];
     }];
 }
 

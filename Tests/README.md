@@ -188,7 +188,7 @@ xcrun simctl launch --console-pty booted lcab.tests.bannerslot
 
 It prints `RESULT PASSED` when every check passes. Covered: slots reserved through
 `additionalSafeAreaInsets` (sibling background and stack view variants), fixed-height wrappers,
-re-reservation after an ad refresh, reappearance after a full-screen modal, an app that keeps writing the inset back, bars that also
+re-reservation after an ad refresh, reappearance after a full-screen modal, an AdGeneration ad that arrives late, an app that keeps writing the inset back, bars that also
 contain controls, full-size single-child ancestors, medium rectangles, reusable cells and AdMob
 hierarchy retention. Pass `--no-hooks` for the control run: the first line must then report a
 non-zero `reservation gap`, and the collapse checks are expected to fail. `--hold` keeps the first
