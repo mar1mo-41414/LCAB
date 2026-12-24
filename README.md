@@ -56,6 +56,11 @@ LiveContainerの対象アプリのTweak設定で注入対象に追加してく�
 `dev`プレリリースに置かれ、mainへのpushごとにGitHub Actionsが自動でビルドして
 差し替えます。バージョンタグは節目の正式リリースです。
 
+### アプリ別プラグイン(任意)
+
+アプリ独自の広告枠のように本体だけでは対応できないものは、アプリ別の追加dylib(`LCAB-*.dylib`)で
+補います。対象アプリと使い方は[Plugins/README.md](Plugins/README.md)を参照してください。
+
 ### ソースからビルドする場合
 
 [Theos](https://theos.dev/)の開発環境が必要です。

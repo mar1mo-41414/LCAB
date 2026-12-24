@@ -1,15 +1,17 @@
 #!/bin/sh
-# Usage: Tests/build_banner_slot_app.sh <output-dir>   (run from the repository root)
+# Usage: Tests/build_test_app.sh <output-dir> <name> <bundle-id> <source>...   (run from the repository root)
 set -eu
-APP="$1/BannerSlotTests.app"
+OUT=$1 NAME=$2 ID=$3
+shift 3
+APP="$OUT/$NAME.app"
 mkdir -p "$APP"
-cat > "$APP/Info.plist" <<'PLIST'
+cat > "$APP/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>lcab.tests.bannerslot</string>
-<key>CFBundleExecutable</key><string>BannerSlotTests</string>
-<key>CFBundleName</key><string>BannerSlotTests</string>
+<key>CFBundleIdentifier</key><string>$ID</string>
+<key>CFBundleExecutable</key><string>$NAME</string>
+<key>CFBundleName</key><string>$NAME</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
@@ -26,8 +28,8 @@ cat > "$APP/Info.plist" <<'PLIST'
 PLIST
 xcrun --sdk iphonesimulator clang -arch "$(uname -m)" \
   -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -mios-simulator-version-min=15.0 -fobjc-arc \
-  -ISources Tests/BannerSlotTests.m Sources/ABThirdPartyAdHooks.m Sources/ABSwizzle.m Sources/ABDebugLog.m \
+  -ISources "$@" \
   -framework Foundation -framework UIKit -framework AVFoundation -framework CoreGraphics -framework CoreMedia \
-  -o "$APP/BannerSlotTests"
+  -o "$APP/$NAME"
 codesign -s - --force "$APP" >/dev/null 2>&1
 echo "$APP"

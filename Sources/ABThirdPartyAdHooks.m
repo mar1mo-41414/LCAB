@@ -1699,6 +1699,43 @@ static void ABKeepInsetsReleased(UIViewController *host) {
                  ABSwizzleInstanceMethodKeepingOriginal(cls, sel, replacement, method_getTypeEncoding(class_getInstanceMethod(cls, sel)), &original));
 }
 
+static void ABReleaseInsets(UIViewController *host, UIEdgeInsets insets, NSArray<UIView *> *hiddenViews) {
+    UIEdgeInsets before = host.additionalSafeAreaInsets;
+    ABDebugLog(@"[SLOT] release additionalSafeAreaInsets %@ -> %@ on %@", NSStringFromUIEdgeInsets(before),
+               NSStringFromUIEdgeInsets(insets), NSStringFromClass([host class]));
+    ABReleasedSlot *record = [ABReleasedSlot new];
+    record.released = UIEdgeInsetsMake(before.top - insets.top, 0, before.bottom - insets.bottom, 0);
+    record.hiddenViews = [NSHashTable weakObjectsHashTable];
+    for (UIView *view in hiddenViews) {
+        [record.hiddenViews addObject:view];
+    }
+    objc_setAssociatedObject(host, &kABReleasedSlotKey, record, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    ABKeepInsetsReleased(host);
+    host.additionalSafeAreaInsets = insets;
+}
+
+void ABCollapseSlotViews(UIViewController *host, NSArray<UIView *> *views, CGFloat reservedHeight) {
+    BOOL changed = NO;
+    for (UIView *view in views) {
+        changed = changed || !view.hidden;
+        view.hidden = YES;
+    }
+    UIEdgeInsets insets = host.additionalSafeAreaInsets;
+    if (reservedHeight > 0 && fabs(insets.bottom - reservedHeight) <= 0.5) {
+        insets.bottom = 0;
+    }
+    if (reservedHeight > 0 && fabs(insets.top - reservedHeight) <= 0.5) {
+        insets.top = 0;
+    }
+    if (!UIEdgeInsetsEqualToEdgeInsets(insets, host.additionalSafeAreaInsets)) {
+        ABReleaseInsets(host, insets, views);
+        changed = YES;
+    }
+    if (changed) {
+        [host.viewIfLoaded setNeedsLayout];
+    }
+}
+
 static void ABCollapseBannerSlot(UIView *container, UIView *banner) {
     UIWindow *window = container.window;
     if (!window || ABViewIsInsideReusableCell(container)) {
@@ -1789,18 +1826,7 @@ static void ABCollapseBannerSlot(UIView *container, UIView *banner) {
         changed = YES;
     }
     if (reservedByInset) {
-        ABDebugLog(@"[SLOT] release additionalSafeAreaInsets %@ -> %@ on %@", NSStringFromUIEdgeInsets(host.additionalSafeAreaInsets),
-                   NSStringFromUIEdgeInsets(insets), NSStringFromClass([host class]));
-        ABReleasedSlot *record = [ABReleasedSlot new];
-        UIEdgeInsets before = host.additionalSafeAreaInsets;
-        record.released = UIEdgeInsetsMake(before.top - insets.top, 0, before.bottom - insets.bottom, 0);
-        record.hiddenViews = [NSHashTable weakObjectsHashTable];
-        for (UIView *view in collapsing) {
-            [record.hiddenViews addObject:view];
-        }
-        objc_setAssociatedObject(host, &kABReleasedSlotKey, record, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        ABKeepInsetsReleased(host);
-        host.additionalSafeAreaInsets = insets;
+        ABReleaseInsets(host, insets, collapsing);
         changed = YES;
     }
     if (changed) {

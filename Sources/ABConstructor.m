@@ -1,6 +1,7 @@
 #import "ABStoreKitHooks.h"
 #import "ABThirdPartyAdHooks.h"
 #import "ABDebugLog.h"
+#import "ABPluginAPI.h"
 #import <UIKit/UIKit.h>
 #import <mach-o/dyld.h>
 
@@ -49,13 +50,9 @@ static void ABOnImageAdded(const struct mach_header *mh, intptr_t vmaddr_slide) 
 
 static void ABLogEnvironment(void) {
     NSBundle *app = NSBundle.mainBundle;
-    NSString *bundleID = app.bundleIdentifier;
-    // LiveContainerの「LiveContainerのバンドルIDを使う」設定ではInfo.plist自体が書き換わる。
-    // 元のIDはアプリ内のLCAppInfo.plistに退避されている(キーの綴りはLiveContainer側の表記)。
-    NSDictionary *lcInfo = [NSDictionary dictionaryWithContentsOfFile:[app.bundlePath stringByAppendingPathComponent:@"LCAppInfo.plist"]];
-    NSString *originalID = lcInfo[@"LCOrignalBundleIdentifier"];
-    if ([lcInfo[@"doUseLCBundleId"] boolValue] && originalID) {
-        bundleID = [NSString stringWithFormat:@"%@ (running as %@)", originalID, bundleID];
+    NSString *bundleID = ABAppBundleID();
+    if (![bundleID isEqualToString:app.bundleIdentifier]) {
+        bundleID = [NSString stringWithFormat:@"%@ (running as %@)", bundleID, app.bundleIdentifier];
     }
     ABDebugLog(@"[INFO] App name: %@", [app objectForInfoDictionaryKey:@"CFBundleDisplayName"] ?: [app objectForInfoDictionaryKey:@"CFBundleName"]);
     ABDebugLog(@"[INFO] Bundle ID: %@", bundleID);
@@ -68,6 +65,7 @@ static void ABEntryPoint(void) {
     ABLogEnvironment();
     ABDebugLog(@"=== LCAdBlocker constructor: initial install pass ===");
     ABReinstallAllHooks();
+    ABAnnouncePluginAPI();
 
     // アプリ起動完了後にもう一度試みる(保険)。
     [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidFinishLaunchingNotification

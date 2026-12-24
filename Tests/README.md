@@ -181,7 +181,8 @@ networks, including a second reward request.
 `simctl spawn` binary). With a booted simulator:
 
 ```sh
-APP=$(Tests/build_banner_slot_app.sh /tmp)
+APP=$(Tests/build_test_app.sh /tmp BannerSlotTests lcab.tests.bannerslot Tests/BannerSlotTests.m \
+  Sources/ABThirdPartyAdHooks.m Sources/ABSwizzle.m Sources/ABDebugLog.m)
 xcrun simctl install booted "$APP"
 xcrun simctl launch --console-pty booted lcab.tests.bannerslot
 ```
@@ -196,3 +197,15 @@ screen for a screenshot.
 
 This is a mock-view test, not proof of behavior in a real app. On a device, check the `[SLOT]`
 lines in the log and that toolbars, tab bars and lists are unaffected after ad refresh and rotation.
+
+## pixiv plugin
+
+```sh
+Tests/run_pixiv_plugin_tests.sh /tmp/lcab-pixiv <booted-simulator-udid>
+```
+
+Builds the core and the plugin as separate dylibs and loads them with `dlopen`, as LiveContainer
+does. Four runs must each print `RESULT PASSED`: core first, plugin first, plugin without the core,
+and an unrelated app. The first two expect the slot to collapse even though no ad ever arrives; the
+other two are the control and expect it to stay. The screens are look-alikes, so also check the
+`[PLUGIN]` lines and the real app on a device after an app update.

@@ -59,6 +59,11 @@ injected dylib in LiveContainer's per-app tweak settings. The latest build under
 lives in the `dev` prerelease, which GitHub Actions rebuilds and replaces on every push to
 main. Version tags mark milestone releases.
 
+### App plugins (optional)
+
+Things the core cannot cover, such as an app's own ad slot, are handled by an extra dylib per app
+(`LCAB-*.dylib`). See [Plugins/README-EN.md](Plugins/README-EN.md) for the supported apps and usage.
+
 ### Build from source
 
 Requires the [Theos](https://theos.dev/) development environment.

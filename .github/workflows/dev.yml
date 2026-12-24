@@ -35,15 +35,8 @@ jobs:
       - name: Build (release)
         run: make FINALPACKAGE=1
 
-      - name: Locate build artifact
-        id: artifact
-        run: |
-          DYLIB_PATH=$(find .theos/obj -maxdepth 1 -name "LCAdBlocker.dylib")
-          if [ -z "$DYLIB_PATH" ]; then
-            echo "LCAdBlocker.dylib not found under .theos/obj" >&2
-            exit 1
-          fi
-          echo "path=$DYLIB_PATH" >> "$GITHUB_OUTPUT"
+      - name: Check build artifacts
+        run: ls -l .theos/obj/LCAdBlocker.dylib .theos/obj/LCAB-*.dylib
 
       - name: Publish dev prerelease (replace asset)
         env:
@@ -53,10 +46,10 @@ jobs:
           if gh release view dev >/dev/null 2>&1; then
             gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/dev" \
               -f sha="${GITHUB_SHA}" -F force=true >/dev/null
-            gh release upload dev "${{ steps.artifact.outputs.path }}" --clobber
+            gh release upload dev .theos/obj/*.dylib --clobber
             gh release edit dev --title "dev" --notes "$NOTES" --prerelease
           else
-            gh release create dev "${{ steps.artifact.outputs.path }}" \
+            gh release create dev .theos/obj/*.dylib \
               --target "${GITHUB_SHA}" \
               --title "dev" \
               --notes "$NOTES" \

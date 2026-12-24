@@ -141,6 +141,17 @@ Implementation notes:
 - Space remains in apps that compute frames by hand, or whose slot height comes from the banner's
   own height constraint
 
+### Slots that never receive an ad are left to app plugins
+
+When an ad information request fails, some apps leave an empty slot without creating any SDK view.
+The core has nothing to trigger on, and guessing from size alone could hide other UI, so the core
+does not handle it. An app plugin (`Plugins/`) knows the slot's class and calls `collapseSlot`.
+
+The core exports `LCABGetPluginAPI` and posts `LCABPluginAPIReady` after it is set up. A plugin
+starts at once if the function is found, otherwise it waits for the notification, so load order
+does not matter. `Tests/run_pixiv_plugin_tests.sh` loads both as separate dylibs and checks both
+orders, a missing core, and an unrelated app.
+
 ### Before an ad arrives, and AdGeneration (ADG)
 
 Collapsing is triggered when a supported banner is added to a window. Before an ad arrives, or when
