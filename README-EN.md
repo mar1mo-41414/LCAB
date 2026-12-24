@@ -62,7 +62,8 @@ main. Version tags mark milestone releases.
 ### App plugins (optional)
 
 Things the core cannot cover, such as an app's own ad slot, are handled by an extra dylib per app
-(`LCAB-*.dylib`). See [Plugins/README-EN.md](Plugins/README-EN.md) for the supported apps and usage.
+(`LCAB-*.dylib`). Unlike the core, a plugin may stop its target app's ads from loading. See
+[Plugins/README-EN.md](Plugins/README-EN.md) for the supported apps and usage.
 
 ### Build from source
 

@@ -18,7 +18,7 @@ A plugin does nothing without the core, and does nothing in any other app.
 
 | File | App | What it does |
 |---|---|---|
-| `LCAB-pixiv.dylib` | pixiv (`net.pxv.iphone`) | Collapses the ad slot at the bottom, including an empty slot left when no ad arrives and pixiv's own ads. Also hides pixiv's own ad inside work pages and the ad rows inserted into lists such as related works, together with their space |
+| `LCAB-pixiv.dylib` | pixiv (`net.pxv.iphone`) | Collapses the ad slot at the bottom, including an empty slot left when no ad arrives and pixiv's own ads. Also hides pixiv's own ad inside work pages and the ad rows inserted into lists such as related works, together with their space. One-cell PR images in grids of works are never created, so the works close up (these ads are not loaded) |
 
 ## Checking that it works
 
@@ -31,4 +31,7 @@ are no `[PLUGIN]` lines, the plugin is not installed or the core predates plugin
 - Put the source in `Plugins/<app>/` and add `LCAB-<app>` to `LIBRARY_NAME` in the `Makefile`
 - Start from `LCABPluginStart` in [`Sources/LCABPlugin.h`](../Sources/LCABPlugin.h). Load order does not matter
 - Check the bundle ID first and do nothing in other apps
-- Plugins only hide ads. They do not fake membership, bypass purchases, or block or alter traffic
+- Plugins only deal with the target app's ads. Besides hiding them, a plugin may stop them from
+  loading (the core never does)
+- They do not fake membership, bypass purchases, interfere with traffic other than ads, or alter
+  any traffic

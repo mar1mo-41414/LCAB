@@ -211,5 +211,6 @@ other two are the control and expect it to stay. Each run also covers the ad row
 that row collapses, it stays collapsed when rows move or the table reloads, a same-height row that
 replaces it is shown. The ad rows that repeat in lists are checked in the work page and in another
 list: they collapse while other rows keep their height, also after loading more rows and after the ad
-height changes. A second simulator splits the runs and halves the time. The screens are look-alikes, so also check the
+height changes. For the one-cell ads in grids, the ad count drops to zero, every work stays in order,
+notifications still arrive, and unexpected values or other classes are left alone. A second simulator splits the runs and halves the time. The screens are look-alikes, so also check the
 `[PLUGIN]` lines and the real app on a device after an app update.

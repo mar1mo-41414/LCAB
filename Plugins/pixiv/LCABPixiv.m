@@ -5,7 +5,7 @@
 
 // pixivは画面下に広告用の枠(50pt)を常設し、広告情報を取得できなくても空のまま残す。
 // 本体は対応SDKのバナーが届いたときに枠を畳むため、広告が届かない場合と自社広告の場合は
-// ここで枠そのものを畳む。会員状態や通信には触れない。
+// ここで枠そのものを畳む。会員状態には触れない。
 static const CGFloat kAdSlotHeight = 50.0;
 
 static id StoredObject(id owner, const char *name) {
@@ -201,6 +201,47 @@ static void HideAdRows(const LCABPluginAPI *api) {
     api->log([NSString stringWithFormat:@"pixiv: ad rows (%lu cell types) -> %@", (unsigned long)adCells.count, ok ? @"OK" : @"NG"]);
 }
 
+#pragma mark - 作品一覧に1マスだけ入る広告
+
+// 作品の一覧は「adStartingIndex件目の後から、itemsPerAd件ごと」に広告のマスを差し込み、マスの数と
+// 並びをその値から計算する。隠すだけでは穴が残るため、開始位置を届かない値にして、広告のマスが
+// 無い一覧をアプリ自身に組ませる。マスが作られないので、この広告の読み込みも行われない。
+// 会員状態の判定には触れない。
+//
+// Swiftのクラスで初期化を直接フックできないため、初期化の最後に行う通知の登録を合図にする。
+// 値は登録より先に設定され、一覧の計算はその後なので、途中で件数が変わって食い違うことはない。
+static void RemoveGridAds(const LCABPluginAPI *api) {
+    Class model = NSClassFromString(@"Legacy.AdCollectionTableViewSectionModel");
+    Ivar start = model ? class_getInstanceVariable(model, "adStartingIndex") : NULL;
+    ptrdiff_t offset = start ? ivar_getOffset(start) : 0;
+    if (!start || offset <= 0 || (size_t)offset + sizeof(NSInteger) > class_getInstanceSize(model)) {
+        api->log(@"pixiv: grid ads not found");
+        return;
+    }
+    SEL trigger = NSSelectorFromString(@"updateAdVisibility");
+    SEL selector = @selector(addObserver:selector:name:object:);
+    __block IMP original = NULL;
+    // 解放中のオブジェクトが渡されることもあるため、引数は保持しない。
+    IMP hook = imp_implementationWithBlock(^(__unsafe_unretained id center, __unsafe_unretained id observer, SEL action, __unsafe_unretained id name, __unsafe_unretained id object) {
+        if (action == trigger && observer && object_getClass(observer) == model) {
+            NSInteger *value = (NSInteger *)((uint8_t *)(__bridge void *)observer + offset);
+            // 想定外の値なら、アプリの更新で意味が変わった可能性があるので触らない。
+            BOOL expected = *value > 0 && *value <= 1000;
+            static dispatch_once_t once;
+            NSInteger found = *value;
+            dispatch_once(&once, ^{
+                api->log([NSString stringWithFormat:@"pixiv: grid ads start=%ld -> %@", (long)found, expected ? @"removed" : @"unexpected, left alone"]);
+            });
+            if (expected) {
+                *value = NSIntegerMax / 2;
+            }
+        }
+        ((void (*)(id, SEL, id, SEL, id, id))original)(center, selector, observer, action, name, object);
+    });
+    BOOL ok = api->hookMethod(NSNotificationCenter.class, selector, hook, &original);
+    api->log([NSString stringWithFormat:@"pixiv: grid ads -> %@", ok ? @"OK" : @"NG"]);
+}
+
 #pragma mark - 開始
 
 __attribute__((constructor))
@@ -221,5 +262,6 @@ static void LCABPixivEntry(void) {
             }
         }
         HideAdRows(api);
+        RemoveGridAds(api);
     });
 }

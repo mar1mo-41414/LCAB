@@ -172,9 +172,29 @@ dedicated ad cell are touched, so screens without ads are unaffected.
 - Recomputing in the middle of an app update would throw because of mismatched row counts, so it
   only runs when the counts agree
 
-The user confirmed on a device that the single ad row in work pages disappears. The repeating ad
-rows in lists have only been checked with look-alike screens in the simulator. The app still
-requests the ads as before.
+The user confirmed on a device that the single ad row in work pages disappears. For the repeating
+ad rows in lists, the user also confirmed about four minutes of use on a device with no leftover
+space and no broken layout. The app still requests these ads as before.
+
+### One-cell ads between works are removed from the grid's own calculation
+
+Hiding an ad that takes one cell of a grid leaves a hole, and collapsing its row would remove the work
+next to it. In pixiv, `Legacy.AdCollectionTableViewSectionModel` inserts ads "after
+`adStartingIndex` items, then every `itemsPerAd` items" (both 20) and derives the number of cells,
+their order and tap targets from those two values.
+
+`LCAB-pixiv.dylib` changes `adStartingIndex` to an unreachable value right after the object is
+initialized. The app then calculates a grid without ads by itself, so the plugin does not have to
+shift any works.
+
+- A Swift initializer cannot be hooked directly, so the `addObserver:selector:name:object:` call at
+  its end is used as the signal. This is before any cell is counted, so counts cannot disagree
+- The variable is looked up by name, and nothing is changed unless its value is between 1 and 1000,
+  in case an app update gives it another meaning
+- The ad cell is never created, so that ad is not loaded either. This is allowed only in plugins,
+  never in the core. The membership check is not changed
+
+This has only been checked with a look-alike in the simulator.
 
 ### Before an ad arrives, and AdGeneration (ADG)
 

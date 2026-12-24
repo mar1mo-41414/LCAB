@@ -185,6 +185,47 @@ __attribute__((objc_runtime_name("_TtC6Legacy32IllustDetailsTableViewController"
 @implementation WorkPage
 @end
 
+// Inserts a one-cell ad into a grid of works. As in the app, the initializer stores the values and
+// then registers for the premium notification. The formulas are the ones found in the app.
+__attribute__((objc_runtime_name("_TtC6Legacy33AdCollectionTableViewSectionModel")))
+@interface GridModel : NSObject {
+    @public
+    NSInteger works;
+    NSInteger itemsPerAd;
+    NSInteger adStartingIndex;
+    NSInteger notified;
+}
+@end
+@implementation GridModel
+- (instancetype)initWithWorks:(NSInteger)count start:(NSInteger)start {
+    if ((self = [super init])) {
+        works = count;
+        itemsPerAd = 20;
+        adStartingIndex = start;
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateAdVisibility) name:@"PremiumStateChanged" object:nil];
+    }
+    return self;
+}
+- (void)updateAdVisibility {
+    notified++;
+}
+- (NSInteger)numberOfItems {
+    return works + MAX((works - adStartingIndex) / itemsPerAd, 0) + MIN(works / adStartingIndex, 1);
+}
+- (NSInteger)workAtItem:(NSInteger)item { // -1 is an ad
+    NSInteger past = item - adStartingIndex;
+    if (past < 0) {
+        return item;
+    }
+    return past % (itemsPerAd + 1) == 0 ? -1 : item - past / (itemsPerAd + 1) - 1;
+}
+@end
+// Another observer of the same notification, with the same field name.
+@interface OtherObserver : GridModel
+@end
+@implementation OtherObserver
+@end
+
 @interface SceneDelegate : UIResponder <UIWindowSceneDelegate>
 @property (nonatomic) UIWindow *window;
 @end
@@ -204,6 +245,7 @@ __attribute__((objc_runtime_name("_TtC6Legacy32IllustDetailsTableViewController"
 }
 - (void)run:(NSArray<Class> *)classes {
     if (classes.count == 0) {
+        [self testGrid];
         [self testWorkPage];
         return;
     }
@@ -226,6 +268,28 @@ __attribute__((objc_runtime_name("_TtC6Legacy32IllustDetailsTableViewController"
             }];
         }];
     }];
+}
+- (void)testGrid {
+    NSInteger ads = 0;
+    BOOL inOrder = YES;
+    for (NSNumber *works in @[@0, @1, @19, @20, @21, @40, @61, @300]) {
+        GridModel *model = [[GridModel alloc] initWithWorks:works.integerValue start:20];
+        NSInteger next = 0;
+        for (NSInteger i = 0; i < model.numberOfItems; i++) {
+            NSInteger work = [model workAtItem:i];
+            ads += work < 0;
+            inOrder = inOrder && (work < 0 || work == next++);
+        }
+        inOrder = inOrder && next == works.integerValue;
+    }
+    Check(expectCollapsed ? ads == 0 : ads == 22, [NSString stringWithFormat:@"grid: one-cell ads (count=%ld)", (long)ads]);
+    Check(inOrder, @"grid: every work is shown once, in order");
+    GridModel *model = [[GridModel alloc] initWithWorks:40 start:20], *odd = [[GridModel alloc] initWithWorks:40 start:-7];
+    OtherObserver *other = [[OtherObserver alloc] initWithWorks:40 start:20];
+    [NSNotificationCenter.defaultCenter postNotificationName:@"PremiumStateChanged" object:nil];
+    Check(model->notified == 1 && other->notified == 1, @"grid: notifications still arrive");
+    Check(other->adStartingIndex == 20 && model->itemsPerAd == 20 && model->works == 40, @"grid: other classes and fields are unchanged");
+    Check(odd->adStartingIndex == -7, @"grid: an unexpected value is left alone");
 }
 - (CGRect)row:(NSString *)kind in:(ModelPage *)page {
     NSUInteger i = [page.sections indexOfObjectPassingTest:^BOOL(NSArray *s, NSUInteger n, BOOL *stop) { return [s[0] isEqualToString:kind]; }];
