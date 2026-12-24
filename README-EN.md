@@ -86,12 +86,10 @@ Produces `.theos/obj/debug/LCAdBlocker.dylib`.
   presented, and fully blocking the show call trips that check, causing the reward to never be
   granted (and in some cases the game hangs forever waiting for a completion callback that never
   arrives).
-- **The ad content itself (image, text, tap targets) can disappear while the banner slot around it
-  (a blank strip of space) stays reserved on screen.** That strip is often a generic `UIView` with
-  no SDK-specific hint in its class name, so it can't be hooked at the class level. A generic fix
-  that walks up the ancestor chain hiding views was tried, but it ended up hiding unrelated,
-  legitimate UI (buttons, etc.) too, confirmed on-device, and was reverted. This is a structural
-  limitation of a generic blocker and is accepted as a known limitation for now.
+- **The slot around a banner (a blank strip) may remain.** Space that can be confirmed as reserved
+  only for the ad is collapsed automatically. If the slot contains controls, or its size or
+  construction differs from a standard banner slot, it is left in place so unrelated UI is not
+  affected.
 
 See [docs/TECHNICAL-EN.md](docs/TECHNICAL-EN.md) for per-SDK implementation details and unresolved
 limitations.

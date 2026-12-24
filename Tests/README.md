@@ -174,3 +174,25 @@ forcing YES` for Mintegral-served rewarded ads, and Unity-served rewarded ads
 to present briefly, auto-close, and log `unityAdsShowComplete finishState=...
 -> forcing Completed`. Verify reward delivery and return to normal UI for both
 networks, including a second reward request.
+
+## Banner slot collapse
+
+`BannerSlotTests.m` is a small UIKit app (safe areas and scenes are needed, so it is not a
+`simctl spawn` binary). With a booted simulator:
+
+```sh
+APP=$(Tests/build_banner_slot_app.sh /tmp)
+xcrun simctl install booted "$APP"
+xcrun simctl launch --console-pty booted lcab.tests.bannerslot
+```
+
+It prints `RESULT PASSED` when every check passes. Covered: slots reserved through
+`additionalSafeAreaInsets` (sibling background and stack view variants), fixed-height wrappers,
+re-reservation after an ad refresh, an app that keeps writing the inset back, bars that also
+contain controls, full-size single-child ancestors, medium rectangles, reusable cells and AdMob
+hierarchy retention. Pass `--no-hooks` for the control run: the first line must then report a
+non-zero `reservation gap`, and the collapse checks are expected to fail. `--hold` keeps the first
+screen for a screenshot.
+
+This is a mock-view test, not proof of behavior in a real app. On a device, check the `[SLOT]`
+lines in the log and that toolbars, tab bars and lists are unaffected after ad refresh and rotation.

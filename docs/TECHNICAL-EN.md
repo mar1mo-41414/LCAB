@@ -83,25 +83,58 @@ to `hidden = YES` recursively at the **specific instance** level (`ABForceHidden
 banner hook now uses a common four-method set — `didMoveToWindow`/`setHidden:`/`layoutSubviews`/
 `setAlpha:` — and each one recursively forces `hidden` on itself and all of its descendants.
 
-## The parent wrapper around a banner container can stay behind as a blank strip (unresolved)
+## Collapsing the banner slot
 
-Even when `ABForceHiddenRecursive` successfully hides a banner container and all its
-descendants, the **dedicated wrapper View** that wraps it as a full-width strip (a generic,
-unhookable `UIView` the SDK provides) can keep reserving its height and stay visible as a blank
-white strip. Confirmed on-device on Snow: `GFPNativeAd` gets rendered through a custom layout
-(`FADAdViewCustomLayout`), whose own parent is a plain, anonymous `UIView`.
+`hidden=YES` stops drawing but does not remove layout height, so the space an app reserved for the
+banner stays behind as a strip after the ad itself is gone.
 
-A heuristic was implemented and tried: walk up the ancestor chain and recursively force `hidden`
-as long as each ancestor has exactly one child (this banner). It was reverted after on-device
-testing showed the opposite problem — in Snow's actual UI hierarchy, intermediate containers
-frequently end up with exactly one child purely as a matter of layout, not because they're
-ad-specific wrappers. The condition kept holding much further up the hierarchy than expected,
-and the hiding cascaded into unrelated, legitimate UI (the entire bottom toolbar). "Has exactly
-one child" feels like a reasonable signal for an ad-only wrapper, but it's a weak heuristic in
-practice, and the risk of a false positive grows the further you walk up the tree.
+### The reverted approach
 
-This blank strip is accepted as a known limitation for now. The ad content itself (image, text,
-tap targets) does get hidden, so the practical impact is reduced even though the strip remains.
+An earlier heuristic walked up the ancestors and forced `hidden` as long as each ancestor had
+exactly one child. Containers often have a single child for reasons unrelated to ads, so it ended
+up hiding an entire bottom toolbar and was reverted. It looked at neither size nor what actually
+created the space. Do not reintroduce it.
+
+### How the space is created
+
+Inspecting real app binaries (Objective-C metadata, disassembly, storyboards) showed two
+mechanisms. Hiding ancestors removes neither.
+
+- The parent view controller adds the banner height (50pt) to `additionalSafeAreaInsets`. An
+  empty full-width background view sits behind the ad slot **as a sibling**, so an ancestor walk
+  never finds it. Its height is rewritten to `safeAreaInsets.bottom` in every
+  `viewWillLayoutSubviews`, so zeroing the height constraint alone does not last.
+- A fixed height constraint on the slot itself.
+
+### Current approach (`ABCollapseBannerSlot`)
+
+After a banner is added to a window, up to three attempts are made once layout has settled. A view
+counts as an ad slot only if all of the following hold; otherwise nothing is changed.
+
+- It is 30–100pt tall and matches the banner height, apart from the safe area at a screen edge
+- It contains no controls, scrolling areas, text input, visible bars or views with gestures
+- It is not inside a reusable table or collection cell (a hidden cell could be reused for content)
+
+The slot and its background are hidden, and `additionalSafeAreaInsets` is reset to 0 **only where
+it matches the banner height within 0.5pt**. If the space is not reserved through the safe area,
+the app's fixed height constraint is set to 0.
+
+Implementation notes:
+
+- If the app writes a value back, it is not chased. Overwriting on every layout pass would freeze
+- UIKit's own `UIView-Encapsulated-Layout-Height` is a plain `NSLayoutConstraint` instance. It is
+  restored whenever it is changed, so only views whose
+  `translatesAutoresizingMaskIntoConstraints` is `NO` are considered
+- Since iOS 26, a `UINavigationController` view contains a `_UIFloatingBarContainerView` that has
+  gestures even when empty. It is excluded so it is not mistaken for non-ad UI
+
+### Remaining limitations
+
+- Large slots such as 300x250 and slots inside reusable cells are out of scope
+- Space remains in apps that compute frames by hand, or whose slot height comes from the banner's
+  own height constraint
+- Behavior is checked against reproduced hierarchies in the simulator (`Tests/BannerSlotTests.m`).
+  On a device, the `[SLOT]` log lines show what was collapsed or why it was skipped
 
 ## When the delegate argument is a measurement/relay layer, not the real one
 
@@ -322,9 +355,10 @@ something specific to the Unity integration) that's out of reach of runtime-leve
 the same symptom, dump the view tree first — if it's fully hidden there but still visible on
 screen, it matches this known limitation.
 
-### Snow's banner strip staying behind
+### When a banner strip stays behind
 
-See "The parent wrapper around a banner container can stay behind as a blank strip" above.
+See "Remaining limitations" under "Collapsing the banner slot". Whether the strip previously seen
+in Snow is collapsed by the new approach has not been verified.
 
 ## Build from source
 

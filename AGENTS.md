@@ -80,7 +80,7 @@
 - バナーのframeを強制的にゼロにすると、Auto Layoutとの再レイアウト循環を招くことがあります。
 - バナーの祖先を辿って隠すと、無関係なボタン等まで消すことがあります。汎用UIView・WKWebViewをクラス全体で非表示にしません。
 - `removeFromSuperview` は外部制約を壊し、後のレイアウトサイクルでクラッシュすることがあります。`@try/@catch` だけでは防げません。必要に応じて既存のNO_REMOVE版を使います。
-- バナー自身と子孫の非表示、hidden/alphaの書戻しへの対処は、既存のフックセットを再利用します。空白枠が残る制約を無理に解消しません。
+- バナー自身と子孫の非表示、hidden/alphaの書戻しへの対処は、既存のフックセットを再利用します。空白枠は `ABCollapseBannerSlot` の条件を満たすものだけを畳み、条件を緩めて対象を広げません。
 
 ## 6. 検証・報告
 
@@ -150,3 +150,10 @@
 - Unity Adsの表示VCはObjCブリッジ名 `UADSViewController` のことがあります。既知VC判定は `UnityAds.` / `_TtC8UnityAds` だけでなく `UADS` 接頭辞も含めてください (未知VCダンプで実測)。
 - Mintegralは外部dismissではアダプタdelegateへ `onVideoAdDismissed:...` が来ず、終了通知なしでゲームUIがフリーズするケースがあります。VCを閉じる対策と、通知が来なかった場合にこちらから送る保険は分けて考えてください。
 - アダプタのdelegate仕様はAppLovin公式の公開アダプタソース (AppLovin-MAX-SDK-iOS) で確認できます。ただしアプリ同梱のアダプタ版が古い場合、プロトコル世代が異なることがあります (Unity旧 `unityAdsShowComplete:withFinishState:` と新 `showDidComplete:with:` 等)。実機ログのメソッドダンプと照合してください。
+
+### 調査知見：バナー枠の余白は「何が高さを予約しているか」から調べる
+
+- 広告が消えて帯だけ残る場合、祖先を隠す前に、余白が `additionalSafeAreaInsets`・固定高さ制約・frame計算のどれで作られているかを調べます。Swiftアプリでも、ViewControllerのivar名(`...HeightConstraint` 等)と `viewWillLayoutSubviews` の逆アセンブルで判別できます。
+- 背景Viewは広告枠の祖先ではなく兄弟のことがあります。また高さ制約はレイアウトのたびに書き戻されることがあるため、値を書いただけで解決したと判断しません。
+- まずログの `[SLOT]` 行を確認します。`collapse` は畳んだView、`release` は戻したセーフエリア、`skip` / `stop` は見送った理由です。`[SLOT]` が無い場合は、その枠の広告が対応済みバナークラスではない可能性があります。
+- 条件を変更したら `Tests/BannerSlotTests.m` を実行し、必ず `--no-hooks` の対照で余白が再現することも確認します。

@@ -1556,14 +1556,221 @@ static void ABForceHiddenRecursive(UIView *view) {
     }
 }
 
-/// バナーコンテナ自身をhidden化しても、それを画面幅いっぱいの帯として包む専用ラッパーView
-/// (SDKが用意する素のUIView、クラス自体はフックできない汎用クラスのため対象にできない)が
-/// 高さ分のレイアウトスペースを確保したまま残り、白い帯として見え続けるケースを実機で確認した
-/// (SnowのFADAdViewCustomLayoutを唯一の子として持つ無名UIView)。「祖先が唯一の子として
-/// このバナーを持つ限り再帰的にhiddenを強制する」対策を一度試したが、Snowの実際のUI階層では
-/// 中間コンテナが一時的に子1つだけの状態になることが多く、想定よりはるかに高い階層(画面下部の
-/// カメラ切替ボタン等、広告と無関係な正当なUI)まで巻き込んで消してしまい撤回した。
-/// この「白い帯」自体は既知の未解決制約として扱う(下記の既知の制約と同種の問題)。
+#pragma mark - バナー枠(アプリが予約した余白)の折りたたみ
+#pragma mark   hiddenは高さを消さないため、アプリが確保した余白は別に畳む必要がある。
+#pragma mark   過去に「子が1つの祖先を再帰的に隠す」方式で無関係なUIまで消したため、
+#pragma mark   大きさ・位置・中身・予約値の全てが広告枠と一致するものだけを対象にし、
+#pragma mark   一つでも外れたら何もしない。詳細はdocs/TECHNICAL.mdの「バナー枠の折りたたみ」。
+
+// 標準バナーは50/60/90pt、ラージバナーは100pt。300x250等のMRECは一覧の途中に置かれるため対象外。
+static const CGFloat kABSlotMinHeight = 30.0;
+static const CGFloat kABSlotMaxHeight = 100.0;
+
+static void ABLogSlotOnce(NSString *message) {
+    static NSMutableSet<NSString *> *logged;
+    static dispatch_once_t token;
+    dispatch_once(&token, ^{
+        logged = [NSMutableSet set];
+    });
+    if (![logged containsObject:message]) {
+        [logged addObject:message];
+        ABDebugLog(@"[SLOT] %@", message);
+    }
+}
+
+/// 操作可能なUIやスクロール領域を含むか。含む枠は広告専用ではないとみなす。
+static BOOL ABViewHasForeignContent(UIView *view) {
+    if (view.hidden || view.alpha < 0.01) {
+        return NO;
+    }
+    if ([view isKindOfClass:[UIControl class]] || [view isKindOfClass:[UIScrollView class]] ||
+        [view isKindOfClass:[UITabBar class]] || [view isKindOfClass:[UIToolbar class]] ||
+        [view isKindOfClass:[UINavigationBar class]] || [view conformsToProtocol:@protocol(UITextInput)] ||
+        view.gestureRecognizers.count > 0) {
+        return YES;
+    }
+    for (UIView *subview in view.subviews) {
+        if (ABViewHasForeignContent(subview)) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+/// 再利用セルの中では畳まない。隠したセルが別の内容に再利用されると、本文が消えてしまう。
+static BOOL ABViewIsInsideReusableCell(UIView *view) {
+    for (UIView *v = view; v; v = v.superview) {
+        if ([v isKindOfClass:[UITableViewCell class]] || [v isKindOfClass:[UICollectionReusableView class]] ||
+            [v isKindOfClass:[UITableViewHeaderFooterView class]]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+static UIViewController *_Nullable ABHostViewController(UIView *view) {
+    for (UIResponder *r = view; r; r = r.nextResponder) {
+        if ([r isKindOfClass:[UIViewController class]]) {
+            return (UIViewController *)r;
+        }
+    }
+    return nil;
+}
+
+/// parentの中で、slot以外に広告と無関係なUIがあるか。
+static BOOL ABSlotHasForeignSibling(UIView *parent, UIView *_Nullable slot) {
+    UINavigationController *nav = nil;
+    if ([parent.nextResponder isKindOfClass:[UINavigationController class]]) {
+        nav = (UINavigationController *)parent.nextResponder;
+    }
+    // ナビゲーションコントローラ自身の戻るジェスチャーは、枠の中身ではないので数えない。
+    if (nav ? !nav.toolbarHidden : parent.gestureRecognizers.count > 0) {
+        return YES;
+    }
+    for (UIView *sibling in parent.subviews) {
+        // iOS 26以降は空の_UIFloatingBarContainerView(ジェスチャー付き)が必ず入る。
+        BOOL systemPart = nav && [NSStringFromClass([sibling class]) hasPrefix:@"_UI"];
+        if (sibling != slot && !systemPart && ABViewHasForeignContent(sibling)) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+/// アプリが設定した固定高さ制約のうち、現在の高さを決めているもの。UIKitが生成する制約
+/// (UIView-Encapsulated-Layout-Height等)は書いても戻されるだけなので触らない。
+static NSLayoutConstraint *_Nullable ABFixedHeightConstraint(UIView *view) {
+    if (view.translatesAutoresizingMaskIntoConstraints) {
+        return nil;
+    }
+    for (NSLayoutConstraint *c in view.constraints) {
+        if ([c isMemberOfClass:[NSLayoutConstraint class]] && ![c.identifier hasPrefix:@"UIView-Encapsulated"] &&
+            c.active && c.firstItem == view && !c.secondItem &&
+            c.firstAttribute == NSLayoutAttributeHeight && c.relation != NSLayoutRelationLessThanOrEqual &&
+            c.constant >= kABSlotMinHeight && fabs(c.constant - CGRectGetHeight(view.bounds)) <= 1.0) {
+            return c;
+        }
+    }
+    return nil;
+}
+
+static void ABCollapseBannerSlot(UIView *container, UIView *banner) {
+    UIWindow *window = container.window;
+    if (!window || ABViewIsInsideReusableCell(container)) {
+        return;
+    }
+    BOOL bannerInPlace = banner && banner.superview == container;
+    UIView *slot = bannerInPlace ? banner : container;
+    CGFloat baseHeight = CGRectGetHeight(slot.bounds);
+    if (baseHeight < kABSlotMinHeight || baseHeight > kABSlotMaxHeight) {
+        ABLogSlotOnce([NSString stringWithFormat:@"skip: %@ height=%.1f is not banner sized", NSStringFromClass([slot class]), (double)baseHeight]);
+        return;
+    }
+
+    // バナーがボタン等と同じバーに直接置かれている場合は、そのバーを枠とみなさない。
+    if (!bannerInPlace && ABSlotHasForeignSibling(container, nil)) {
+        ABLogSlotOnce([NSString stringWithFormat:@"skip: %@ contains non-ad UI", NSStringFromClass([container class])]);
+        return;
+    }
+
+    // 広告枠の外周を求める。バナーと同じ高さ(画面端ではセーフエリア分まで許容)の間だけ辿る。
+    NSMutableArray<UIView *> *chain = [NSMutableArray arrayWithObject:slot];
+    CGFloat maxHeight = baseHeight + MAX(window.safeAreaInsets.top, window.safeAreaInsets.bottom) + 1.0;
+    while (slot.superview && slot.superview != window && slot.superview != window.rootViewController.view &&
+           CGRectGetHeight(slot.superview.bounds) <= maxHeight) {
+        UIView *parent = slot.superview;
+        if (ABSlotHasForeignSibling(parent, slot)) {
+            ABLogSlotOnce([NSString stringWithFormat:@"stop below %@: contains non-ad UI", NSStringFromClass([parent class])]);
+            break;
+        }
+        slot = parent;
+        [chain addObject:slot];
+    }
+    UIView *parent = slot.superview;
+    UIViewController *host = parent ? ABHostViewController(parent) : nil;
+    if (!host.viewIfLoaded) {
+        return;
+    }
+    CGRect slotInHost = [slot convertRect:slot.bounds toView:host.view];
+    BOOL atBottom = CGRectGetHeight(host.view.bounds) - CGRectGetMaxY(slotInHost) <= host.view.safeAreaInsets.bottom + 1.0;
+    BOOL atTop = CGRectGetMinY(slotInHost) <= host.view.safeAreaInsets.top + 1.0;
+
+    // 枠の背後に敷かれた、中身の無い全幅の背景View。
+    NSMutableArray<UIView *> *collapsing = [NSMutableArray array];
+    for (UIView *view in chain) {
+        if (view != banner) {
+            [collapsing addObject:view];
+        }
+    }
+    if (atBottom || atTop) {
+        for (UIView *sibling in parent.subviews) {
+            CGRect f = sibling.frame;
+            if (sibling != slot && [sibling isMemberOfClass:[UIView class]] && !sibling.hidden &&
+                sibling.subviews.count == 0 && sibling.gestureRecognizers.count == 0 &&
+                CGRectGetWidth(f) >= CGRectGetWidth(parent.bounds) - 1.0 && CGRectGetHeight(f) <= maxHeight &&
+                CGRectGetMinY(f) <= CGRectGetMinY(slot.frame) + 1.0 && CGRectGetMaxY(f) >= CGRectGetMaxY(slot.frame) - 1.0) {
+                [collapsing addObject:sibling];
+            }
+        }
+    }
+
+    // アプリが追加したセーフエリアのうち、バナーの高さと一致する分。
+    UIEdgeInsets insets = host.additionalSafeAreaInsets;
+    for (UIView *view in chain) {
+        CGFloat h = CGRectGetHeight(view.bounds);
+        if (atBottom && insets.bottom > 0 && fabs(insets.bottom - h) <= 0.5) {
+            insets.bottom = 0;
+        }
+        if (atTop && insets.top > 0 && fabs(insets.top - h) <= 0.5) {
+            insets.top = 0;
+        }
+    }
+    BOOL reservedByInset = !UIEdgeInsetsEqualToEdgeInsets(insets, host.additionalSafeAreaInsets);
+
+    // 枠自体の高さは、それが余白の原因のときだけ0にする。セーフエリアで予約されている場合に
+    // 0にすると、アプリが枠を出し直したときにバナー枠だと認識できなくなる。バナーが枠に残り
+    // 固有の高さ制約を持つ場合も、枠だけ0にすると制約が矛盾するため触らない。
+    BOOL keepSlotHeight = reservedByInset || (bannerInPlace && ABFixedHeightConstraint(banner));
+    BOOL changed = NO;
+    for (UIView *view in collapsing) {
+        if (view.hidden) {
+            continue;
+        }
+        NSLayoutConstraint *height = keepSlotHeight && [chain containsObject:view] ? nil : ABFixedHeightConstraint(view);
+        ABDebugLog(@"[SLOT] collapse %@ frame=%@ heightConstraint=%.1f", NSStringFromClass([view class]),
+                   NSStringFromCGRect(view.frame), height ? (double)height.constant : -1.0);
+        view.hidden = YES;
+        height.constant = 0;
+        changed = YES;
+    }
+    if (reservedByInset) {
+        ABDebugLog(@"[SLOT] release additionalSafeAreaInsets %@ -> %@ on %@", NSStringFromUIEdgeInsets(host.additionalSafeAreaInsets),
+                   NSStringFromUIEdgeInsets(insets), NSStringFromClass([host class]));
+        host.additionalSafeAreaInsets = insets;
+        changed = YES;
+    }
+    if (changed) {
+        [host.view setNeedsLayout];
+    }
+}
+
+/// window追加時点ではレイアウトが未確定なので、確定後に少しだけ試す。アプリが値を書き戻しても
+/// 追いかけない(レイアウトのたびに上書きし合うとフリーズする)。
+static void ABScheduleBannerSlotCollapse(UIView *banner) {
+    __weak UIView *weakContainer = banner.superview;
+    __weak UIView *weakBanner = banner;
+    if (!banner.window || !weakContainer) {
+        return;
+    }
+    for (NSNumber *delay in @[@0.0, @0.3, @1.0]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            UIView *container = weakContainer;
+            if (container) {
+                ABCollapseBannerSlot(container, weakBanner);
+            }
+        });
+    }
+}
 
 #define AB_DEFINE_HIDE_BANNER_HOOK_SET_IMPL(prefix, didMoveVar, setHiddenVar, layoutVar, setAlphaVar, doRemove) \
     static IMP didMoveVar = NULL; \
@@ -1576,6 +1783,7 @@ static void ABForceHiddenRecursive(UIView *view) {
             ((void (*)(id, SEL))didMoveVar)(self, _cmd); \
         } \
         ABForceHiddenRecursive(self); \
+        ABScheduleBannerSlotCollapse(self); /* 切り離すと親が分からなくなるため先に行う */ \
         /* hidden=YES/layer.opacity=0まで再帰的に強制してもUnity統合特有の描画パスでは */ \
         /* まだ画面に見え続けるケースを実際に確認した(StoneGrassのMAAdView)。最終手段として */ \
         /* View階層そのものから切り離す。子孫ではなくこのバナーコンテナ自身のみ親から外す */ \
