@@ -147,8 +147,8 @@ Implementation notes:
   reserves 50pt through `additionalSafeAreaInsets`, the user confirmed that the slot disappears,
   does not return after switching tabs, and leaves other UI unaffected. The log shows the matching
   `collapse` and `release` entries
-- In a log of the same app left open for about two minutes, the slot stayed collapsed. No ad
-  refresh or screen reappearance occurred in that time
+- The slot also stayed collapsed when the same app was left open for about two minutes, and when
+  full-screen images were opened and closed several times. Neither log shows an ad reload
 - Simulator only: the space staying released after a screen reappears, the sibling-background
   structure, fixed-height slots, collapsing again after an
   ad refresh, and iPad (`Tests/BannerSlotTests.m`)
