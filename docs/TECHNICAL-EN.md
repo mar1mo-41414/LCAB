@@ -194,7 +194,9 @@ shift any works.
 - The ad cell is never created, so that ad is not loaded either. This is allowed only in plugins,
   never in the core. The membership check is not changed
 
-This has only been checked with a look-alike in the simulator.
+The user scrolled through dozens of works on a device and confirmed that no ad cell appears. The log
+shows `grid ads start=20 -> removed`, and none of its 24 view dumps over about two minutes contains
+an ad cell.
 
 ### Before an ad arrives, and AdGeneration (ADG)
 
