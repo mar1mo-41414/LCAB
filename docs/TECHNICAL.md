@@ -132,8 +132,15 @@ Unity統合特有の描画パス(推測)でUIKitの`hidden`を無視して表示
 - 300x250などの大きい枠、再利用セル内の枠は対象外です
 - 余白をframe計算で直接作っているアプリ、バナー自身の固有の高さ制約で枠が決まるアプリでは
   余白が残ります
-- 動作は`Tests/BannerSlotTests.m`でSimulator上の再現構造に対して確認しています。
-  ログの`[SLOT]`行で、実機で何を畳んだか・なぜ見送ったかを確認できます
+
+### 確認範囲
+
+- 実機: AppLovin MAXのバナーをStackView内の`UIControl`で囲み、`additionalSafeAreaInsets`で
+  50ptを予約する実アプリで、枠が消え、タブ移動後も復活せず、他のUIにも影響がないことを
+  利用者が確認しました。ログにも`collapse`と`release`が記録されています
+- Simulatorのみ: 背景Viewが兄弟の構造、固定高さ制約の枠、広告の切り替わり後の再折りたたみ、
+  iPad(`Tests/BannerSlotTests.m`)
+- ログの`[SLOT]`行で、何を畳んだか・なぜ見送ったかを確認できます
 
 ## delegate引数が計測・中継レイヤーを経由するケース
 

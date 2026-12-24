@@ -133,8 +133,16 @@ Implementation notes:
 - Large slots such as 300x250 and slots inside reusable cells are out of scope
 - Space remains in apps that compute frames by hand, or whose slot height comes from the banner's
   own height constraint
-- Behavior is checked against reproduced hierarchies in the simulator (`Tests/BannerSlotTests.m`).
-  On a device, the `[SLOT]` log lines show what was collapsed or why it was skipped
+
+### Verification scope
+
+- Device: in a real app that wraps an AppLovin MAX banner in a `UIControl` inside a stack view and
+  reserves 50pt through `additionalSafeAreaInsets`, the user confirmed that the slot disappears,
+  does not return after switching tabs, and leaves other UI unaffected. The log shows the matching
+  `collapse` and `release` entries
+- Simulator only: the sibling-background structure, fixed-height slots, collapsing again after an
+  ad refresh, and iPad (`Tests/BannerSlotTests.m`)
+- The `[SLOT]` log lines show what was collapsed or why it was skipped
 
 ## When the delegate argument is a measurement/relay layer, not the real one
 
