@@ -119,6 +119,52 @@ static void ShowAdSpace(AdsHost *host) { // called directly from viewDidLoad, no
 }
 @end
 
+// Work page: static rows with fixed heights, computed up front (no estimates), as in the app.
+__attribute__((objc_runtime_name("_TtC6Legacy39IllustDetailsAdvertisementTableViewCell")))
+@interface WorkAdCell : UITableViewCell
+@end
+@implementation WorkAdCell
+@end
+__attribute__((objc_runtime_name("_TtC6Legacy33TableViewModelTableViewController")))
+@interface ModelPage : UITableViewController
+@property NSMutableArray<NSArray *> *sections; // @[kind, height]
+@end
+@implementation ModelPage
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.tableView.estimatedRowHeight = self.tableView.estimatedSectionHeaderHeight = self.tableView.estimatedSectionFooterHeight = 0;
+    self.tableView.sectionHeaderTopPadding = 0;
+    self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
+    [self.tableView registerClass:UITableViewCell.class forCellReuseIdentifier:@"text"];
+    [self.tableView registerClass:WorkAdCell.class forCellReuseIdentifier:@"ad"];
+    // The caption has the same height as the ad on purpose.
+    self.sections = [@[@[@"image", @600], @[@"caption", @345], @[@"comments", @64], @[@"ad", @345], @[@"related", @50]] mutableCopy];
+    for (NSUInteger i = 0; i < 10; i++) {
+        [self.sections addObject:@[@"grid", @216]];
+    }
+}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)table {
+    return (NSInteger)self.sections.count;
+}
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
+    return 1;
+}
+- (CGFloat)tableView:(UITableView *)table heightForRowAtIndexPath:(NSIndexPath *)path {
+    return [self.sections[(NSUInteger)path.section][1] doubleValue];
+}
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
+    NSString *kind = self.sections[(NSUInteger)path.section][0];
+    UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:[kind isEqualToString:@"ad"] ? @"ad" : @"text" forIndexPath:path];
+    cell.textLabel.text = kind;
+    return cell;
+}
+@end
+__attribute__((objc_runtime_name("_TtC6Legacy32IllustDetailsTableViewController")))
+@interface WorkPage : ModelPage
+@end
+@implementation WorkPage
+@end
+
 @interface SceneDelegate : UIResponder <UIWindowSceneDelegate>
 @property (nonatomic) UIWindow *window;
 @end
@@ -135,9 +181,8 @@ static void ShowAdSpace(AdsHost *host) { // called directly from viewDidLoad, no
 }
 - (void)run:(NSArray<Class> *)classes {
     if (classes.count == 0) {
-        printf("%s failures=%ld\n", failures ? "RESULT FAILED" : "RESULT PASSED", (long)failures);
-        fflush(stdout);
-        exit(failures ? 1 : 0);
+        [self testWorkPage];
+        return;
     }
     UIViewController<AdHost> *host = [classes.firstObject new];
     self.window.rootViewController = host;
@@ -156,6 +201,75 @@ static void ShowAdSpace(AdsHost *host) { // called directly from viewDidLoad, no
                     }];
                 }];
             }];
+        }];
+    }];
+}
+- (CGRect)row:(NSString *)kind in:(ModelPage *)page {
+    NSUInteger i = [page.sections indexOfObjectPassingTest:^BOOL(NSArray *s, NSUInteger n, BOOL *stop) { return [s[0] isEqualToString:kind]; }];
+    return [page.tableView rectForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:(NSInteger)i]];
+}
+- (void)scroll:(ModelPage *)page to:(NSString *)kind then:(dispatch_block_t)block {
+    [page.tableView setContentOffset:CGPointMake(0, MAX(0, CGRectGetMinY([self row:kind in:page]) - 200)) animated:NO];
+    [self after:block];
+}
+- (void)checkPage:(ModelPage *)page label:(NSString *)label {
+    [page.tableView layoutIfNeeded];
+    CGFloat ad = CGRectGetHeight([self row:@"ad" in:page]);
+    BOOL joined = CGRectGetMinY([self row:@"related" in:page]) == CGRectGetMaxY([self row:@"comments" in:page]);
+    Check(expectCollapsed ? ad == 0 && joined : ad == 345 && !joined, [NSString stringWithFormat:@"work page %@: ad row (height=%.0f)", label, ad]);
+    Check(CGRectGetHeight([self row:@"caption" in:page]) == 345 && CGRectGetHeight([self row:@"comments" in:page]) == 64, [NSString stringWithFormat:@"work page %@: other rows keep their height", label]);
+    BOOL adVisible = NO, textHidden = NO;
+    for (UITableViewCell *cell in page.tableView.visibleCells) {
+        BOOL shown = !cell.hidden && !cell.contentView.hidden && CGRectGetHeight(cell.frame) > 0;
+        adVisible = adVisible || ([cell isKindOfClass:WorkAdCell.class] && shown);
+        textHidden = textHidden || (![cell isKindOfClass:WorkAdCell.class] && !shown);
+    }
+    Check(adVisible == !expectCollapsed && !textHidden, [NSString stringWithFormat:@"work page %@: only the ad is hidden", label]);
+}
+- (void)testWorkPage {
+    ModelPage *page = [WorkPage new];
+    self.window.rootViewController = page;
+    [self after:^{
+        [self scroll:page to:@"comments" then:^{
+            [self checkPage:page label:@"first appearance"];
+            [page.sections insertObject:@[@"series", @80] atIndex:1]; // everything below moves by one section
+            [page.tableView insertSections:[NSIndexSet indexSetWithIndex:1] withRowAnimation:UITableViewRowAnimationNone];
+            [self after:^{
+                [self scroll:page to:@"comments" then:^{
+                    [self checkPage:page label:@"after rows move"];
+                    [page.tableView reloadData];
+                    [self scroll:page to:@"caption" then:^{
+                        [self scroll:page to:@"comments" then:^{
+                            [self checkPage:page label:@"after reload"];
+                            [self testReplacedAd:page];
+                        }];
+                    }];
+                }];
+            }];
+        }];
+    }];
+}
+// The ad goes away and a row of the same height takes its place.
+- (void)testReplacedAd:(ModelPage *)page {
+    NSUInteger i = [page.sections indexOfObjectPassingTest:^BOOL(NSArray *s, NSUInteger n, BOOL *stop) { return [s[0] isEqualToString:@"ad"]; }];
+    page.sections[i] = @[@"notice", @345];
+    [page.tableView reloadData];
+    [self after:^{
+        CGFloat height = CGRectGetHeight([self row:@"notice" in:page]);
+        Check(height == 345, [NSString stringWithFormat:@"work page: a row that replaces the ad is shown (height=%.0f)", height]);
+        [self testOtherTable];
+    }];
+}
+// The parent class is shared by other screens, so it must not be affected.
+- (void)testOtherTable {
+    ModelPage *page = [ModelPage new];
+    self.window.rootViewController = page;
+    [self after:^{
+        [self scroll:page to:@"comments" then:^{
+            Check(CGRectGetHeight([self row:@"ad" in:page]) == 345, @"other screens with the same parent class are unaffected");
+            printf("%s failures=%ld\n", failures ? "RESULT FAILED" : "RESULT PASSED", (long)failures);
+            fflush(stdout);
+            exit(failures ? 1 : 0);
         }];
     }];
 }

@@ -152,6 +152,25 @@ starts at once if the function is found, otherwise it waits for the notification
 does not matter. `Tests/run_pixiv_plugin_tests.sh` loads both as separate dylibs and checks both
 orders, a missing core, and an unrelated app.
 
+### Ad rows inside a list (UITableView)
+
+When an ad is one row of a list, hiding its cell leaves the row height behind as blank space.
+`LCAB-pixiv.dylib` hooks `tableView:heightForRowAtIndexPath:` and
+`tableView:cellForRowAtIndexPath:` on the target screen's class only, and makes the ad row 0pt
+high. The parent class is shared with other screens, so it is left alone.
+
+- Heights are computed before cells exist, so the ad row cannot be identified at that point.
+  Guessing from the height could hide content of the same height, so the row is recomputed only
+  after the ad's own cell class has been created
+- When rows are added above, the cell only moves and is not created again. Each height
+  recomputation therefore triggers a check of where the cell is now
+- If another kind of row takes the ad's position, the record is dropped and its height restored
+- Recomputing in the middle of an app update would throw because of mismatched row counts, so it
+  only runs when the counts agree
+
+This has only been checked with look-alike screens in the simulator. The app still requests the ad
+as before.
+
 ### Before an ad arrives, and AdGeneration (ADG)
 
 Collapsing is triggered when a supported banner is added to a window. Before an ad arrives, or when

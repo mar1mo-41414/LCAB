@@ -17,7 +17,7 @@ LCAdBlocker本体(`LCAdBlocker.dylib`)は、広告SDKに共通する仕組みだ
 
 | ファイル | 対象アプリ | 内容 |
 |---|---|---|
-| `LCAB-pixiv.dylib` | pixiv (`net.pxv.iphone`) | 画面下の広告枠を畳む。広告が届かず空の枠だけが残る場合や、pixivの自社広告にも効く |
+| `LCAB-pixiv.dylib` | pixiv (`net.pxv.iphone`) | 画面下の広告枠を畳む。広告が届かず空の枠だけが残る場合や、pixivの自社広告にも効く。作品ページ内の自社広告も、余白ごと隠す |
 
 ## 動作の確認
 
