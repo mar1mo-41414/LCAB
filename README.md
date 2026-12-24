@@ -42,7 +42,7 @@ LiveContainer上で動くiOSアプリに注入し、アプリ内広告のうち�
 | Pangle(ByteDance/TikTok系) | `PAGInterstitialAd` / `PAGLInterstitialAd` / `PAGRewardedAd` / `PAGBannerAd` | show系をno-op化、バナーは非表示化 |
 | Vungle Ads SDK(新API) | `VungleAdsSDK.VungleInterstitial` / `VungleAdsSDK.VungleRewarded` / `VungleAdsSDK.VungleBannerView` | show系をno-op化、バナーは非表示化 |
 | GFP(NAVER/LINE系列の自社広告プラットフォーム) | `GFPInterstitialAd` / `GFPRewardedAd` / `GFPBannerView` | show系をno-op化、バナーは非表示化 |
-| AdGeneration(ADG) | `ADGSwift.ADGAdWebView` / `ADGNativeTemplateBannerView` | バナーを非表示化 |
+| AdGeneration(ADG) | `ADGSwift.ADGAdWebView` / `InADGNativeAdTemplateBannerView` | バナーを非表示化 |
 | Mintegral | `MTGRewardAdManager` / `MTGBidRewardAdManager` | リワードshowをno-op化し報酬通知を返す。MAX経由は自動クローズ+報酬成立 |
 
 サードパーティSDKはアプリ・ビルドによって実装が含まれていないことがあるため、

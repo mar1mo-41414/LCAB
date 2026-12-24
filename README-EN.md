@@ -45,7 +45,7 @@ See [docs/TECHNICAL-EN.md](docs/TECHNICAL-EN.md) for how it works under the hood
 | Pangle (ByteDance/TikTok) | `PAGInterstitialAd` / `PAGLInterstitialAd` / `PAGRewardedAd` / `PAGBannerAd` | No-ops the show call, hides the banner |
 | Vungle Ads SDK (new API) | `VungleAdsSDK.VungleInterstitial` / `VungleAdsSDK.VungleRewarded` / `VungleAdsSDK.VungleBannerView` | No-ops the show call, hides the banner |
 | GFP (NAVER/LINE's in-house ad platform) | `GFPInterstitialAd` / `GFPRewardedAd` / `GFPBannerView` | No-ops the show call, hides the banner |
-| AdGeneration (ADG) | `ADGSwift.ADGAdWebView` / `ADGNativeTemplateBannerView` | Hides the banner |
+| AdGeneration (ADG) | `ADGSwift.ADGAdWebView` / `InADGNativeAdTemplateBannerView` | Hides the banner |
 | Mintegral | `MTGRewardAdManager` / `MTGBidRewardAdManager` | No-ops the rewarded show call and returns reward callbacks; via MAX, auto-close plus reward completion |
 
 Since a given app/build may not include every third-party SDK, each hook checks the class exists

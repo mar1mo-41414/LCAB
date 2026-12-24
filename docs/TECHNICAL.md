@@ -158,8 +158,10 @@ Unity統合特有の描画パス(推測)でUIKitの`hidden`を無視して表示
 
 ADG 2.43.0は`ADGManagerViewController`のViewをアプリのコンテナに追加し、広告の受信後に
 その中へ`ADGSwift.ADGAdWebView`を追加します。Amazonの入札(TAM)を先に行う構成では、応答まで
-ページは空のままです。Web広告の本体とネイティブ型バナー(`ADGNativeTemplateBannerView`)を
-NO_REMOVE版でフックします。ADG対応はSimulatorの再現構造でのみ確認しており、実機は未確認です。
+ページは空のままです。Web広告の本体と、ネイティブ型バナーの外側のView(`InADGNativeAdTemplateBannerView`)を
+NO_REMOVE版でフックします。実機では、同じ枠がADGのネイティブ型 → AppLovin → ADGのWeb広告と
+切り替わり、各広告へのフックが発火したことをログで確認しました。ただしプラグインで枠ごと隠した状態
+での記録なので、本体だけで枠まで畳めることの確認はSimulatorのみです。
 
 ### 確認範囲
 
@@ -170,6 +172,8 @@ NO_REMOVE版でフックします。ADG対応はSimulatorの再現構造での�
   畳まれたままでした。どちらのログにも、広告の再読み込みは記録されていません
 - Simulatorのみ: 画面の再表示後も余白が戻らないこと、背景Viewが兄弟の構造、固定高さ制約の枠、広告の切り替わり後の再折りたたみ、
   iPad(`Tests/BannerSlotTests.m`)
+- 実機: `LCAB-pixiv.dylib`を併用した3回の起動(各約2分)で、広告が届く前に枠が畳まれ、全71回の
+  記録で隠れたままでした
 - ログの`[SLOT]`行で、何を畳んだか・なぜ見送ったかを確認できます
 
 ## delegate引数が計測・中継レイヤーを経由するケース

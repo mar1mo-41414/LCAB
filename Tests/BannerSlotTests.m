@@ -19,6 +19,12 @@ __attribute__((objc_runtime_name("_TtC8ADGSwift12ADGAdWebView")))
 @implementation MockADGAdWebView
 @end
 
+// AdGeneration's native banner: this wrapper holds the creative and a tappable information icon.
+@interface InADGNativeAdTemplateBannerView : UIView
+@end
+@implementation InADGNativeAdTemplateBannerView
+@end
+
 static NSInteger failures;
 static void Check(BOOL ok, NSString *label) {
     printf("%s %s\n", ok ? "PASS" : "FAIL", label.UTF8String);
@@ -333,6 +339,14 @@ static UIViewController *AdPage(Class bannerClass) {
     [page addSubview:cell];
     [cell.contentView addSubview:[[MAAdView alloc] initWithFrame:cell.bounds]];
     [page addSubview:[[MAAdView alloc] initWithFrame:CGRectMake(0, 0, 320, 50)]];
+    UIView *nativeSlot = [[UIView alloc] initWithFrame:CGRectMake(0, 440, 320, 50)];
+    InADGNativeAdTemplateBannerView *native = [[InADGNativeAdTemplateBannerView alloc] initWithFrame:nativeSlot.bounds];
+    [native addSubview:[[UIView alloc] initWithFrame:native.bounds]];
+    UIView *icon = [[UIView alloc] initWithFrame:CGRectMake(272, 0, 48, 15)];
+    [icon addGestureRecognizer:[UITapGestureRecognizer new]];
+    [native addSubview:icon];
+    [nativeSlot addSubview:native];
+    [page addSubview:nativeSlot];
     UIView *adMobSlot = [[UIView alloc] initWithFrame:CGRectMake(0, 500, 320, 50)];
     [page addSubview:adMobSlot];
     GADBannerView *adMob = [[GADBannerView alloc] initWithFrame:adMobSlot.bounds];
@@ -348,6 +362,7 @@ static UIViewController *AdPage(Class bannerClass) {
         Check(!shell.hidden && !shell2.hidden && !page.hidden, @"guard: full-size single-child ancestors are kept");
         Check(!mrec.hidden, @"guard: medium rectangle is out of scope");
         Check(!cell.hidden && !cell.contentView.hidden, @"guard: reusable cells are kept");
+        Check(native.hidden && icon.hidden && nativeSlot.hidden, @"AdGeneration: native banner, its icon and slot hidden");
         Check(adMobSlot.hidden && adMob.superview == adMobSlot, @"AdMob: slot hidden, banner stays in its hierarchy");
         printf("%s failures=%ld\n", failures ? "RESULT FAILED" : "RESULT PASSED", (long)failures);
         fflush(stdout);

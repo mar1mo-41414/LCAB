@@ -161,8 +161,10 @@ slot each time, so success on one device does not cover the path another device 
 ADG 2.43.0 adds the view of `ADGManagerViewController` to the app's container and adds
 `ADGSwift.ADGAdWebView` inside it once an ad is received. When Amazon bidding (TAM) runs first, the
 page stays empty until the response. The web ad view and the native banner template
-(`ADGNativeTemplateBannerView`) are hooked with the NO_REMOVE variant. ADG support has only been
-checked against a reproduced hierarchy in the simulator, not on a device.
+(`InADGNativeAdTemplateBannerView`, the outer view that also holds the information icon) are
+hooked with the NO_REMOVE variant. On a device, the log shows one slot switching from an ADG native
+ad to AppLovin and then to an ADG web ad, with the hook for each firing. A plugin was hiding the
+whole slot at the time, so collapsing it with the core alone has only been checked in the simulator.
 
 ### Verification scope
 
@@ -175,6 +177,8 @@ checked against a reproduced hierarchy in the simulator, not on a device.
 - Simulator only: the space staying released after a screen reappears, the sibling-background
   structure, fixed-height slots, collapsing again after an
   ad refresh, and iPad (`Tests/BannerSlotTests.m`)
+- Device: in three launches of about two minutes each with `LCAB-pixiv.dylib`, the slot collapsed
+  before any ad arrived and stayed hidden in all 71 view dumps
 - The `[SLOT]` log lines show what was collapsed or why it was skipped
 
 ## When the delegate argument is a measurement/relay layer, not the real one
