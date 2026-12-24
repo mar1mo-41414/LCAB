@@ -1654,6 +1654,51 @@ static NSLayoutConstraint *_Nullable ABFixedHeightConstraint(UIView *view) {
     return nil;
 }
 
+/// 畳んだ枠の記録。ホストVCに関連付け、同じ余白の再予約かどうかの判定に使う。
+@interface ABReleasedSlot : NSObject
+@property (nonatomic) UIEdgeInsets released;
+@property (nonatomic, strong) NSHashTable<UIView *> *hiddenViews;
+@end
+@implementation ABReleasedSlot
+@end
+static char kABReleasedSlotKey;
+
+/// アプリは画面が再表示されるたびに同じ余白を予約し直すことがある。次のバナーが来ない限り畳み直す
+/// 機会が無いため、隠した枠が隠れたままの間は、返したのと同じ量の予約だけを受け付けない。
+/// UIViewController全体ではなく、ホストの実クラスだけに差し込み、記録のあるインスタンスにだけ効く。
+static void ABKeepInsetsReleased(UIViewController *host) {
+    static NSMutableSet<Class> *hookedClasses;
+    static dispatch_once_t token;
+    dispatch_once(&token, ^{
+        hookedClasses = [NSMutableSet set];
+    });
+    Class cls = [host class];
+    if ([hookedClasses containsObject:cls]) {
+        return;
+    }
+    [hookedClasses addObject:cls];
+    SEL sel = @selector(setAdditionalSafeAreaInsets:);
+    __block IMP original = NULL;
+    IMP replacement = imp_implementationWithBlock(^(UIViewController *self, UIEdgeInsets insets) {
+        ABReleasedSlot *slot = objc_getAssociatedObject(self, &kABReleasedSlotKey);
+        BOOL stillHidden = slot.hiddenViews.anyObject != nil;
+        for (UIView *view in slot.hiddenViews) {
+            stillHidden = stillHidden && view.hidden;
+        }
+        if (stillHidden) {
+            if (slot.released.bottom > 0 && fabs(insets.bottom - slot.released.bottom) <= 0.5) {
+                insets.bottom = 0;
+            }
+            if (slot.released.top > 0 && fabs(insets.top - slot.released.top) <= 0.5) {
+                insets.top = 0;
+            }
+        }
+        ((void (*)(id, SEL, UIEdgeInsets))original)(self, sel, insets);
+    });
+    ABLogSwizzle([NSString stringWithFormat:@"%@.setAdditionalSafeAreaInsets: (keep released)", NSStringFromClass(cls)],
+                 ABSwizzleInstanceMethodKeepingOriginal(cls, sel, replacement, method_getTypeEncoding(class_getInstanceMethod(cls, sel)), &original));
+}
+
 static void ABCollapseBannerSlot(UIView *container, UIView *banner) {
     UIWindow *window = container.window;
     if (!window || ABViewIsInsideReusableCell(container)) {
@@ -1746,6 +1791,15 @@ static void ABCollapseBannerSlot(UIView *container, UIView *banner) {
     if (reservedByInset) {
         ABDebugLog(@"[SLOT] release additionalSafeAreaInsets %@ -> %@ on %@", NSStringFromUIEdgeInsets(host.additionalSafeAreaInsets),
                    NSStringFromUIEdgeInsets(insets), NSStringFromClass([host class]));
+        ABReleasedSlot *record = [ABReleasedSlot new];
+        UIEdgeInsets before = host.additionalSafeAreaInsets;
+        record.released = UIEdgeInsetsMake(before.top - insets.top, 0, before.bottom - insets.bottom, 0);
+        record.hiddenViews = [NSHashTable weakObjectsHashTable];
+        for (UIView *view in collapsing) {
+            [record.hiddenViews addObject:view];
+        }
+        objc_setAssociatedObject(host, &kABReleasedSlotKey, record, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        ABKeepInsetsReleased(host);
         host.additionalSafeAreaInsets = insets;
         changed = YES;
     }

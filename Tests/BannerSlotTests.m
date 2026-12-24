@@ -118,6 +118,7 @@ static UIViewController *AdPage(Class bannerClass) {
 @property UIView *content;
 @property UIControl *background;
 @property NSLayoutConstraint *backgroundHeight;
+@property BOOL withoutBanner;
 @end
 @implementation StackHost
 - (void)viewDidLoad {
@@ -127,7 +128,7 @@ static UIViewController *AdPage(Class bannerClass) {
     self.background.backgroundColor = UIColor.lightGrayColor;
     UIView *slot = Box(UIColor.clearColor);
     [self.background addSubview:slot];
-    UINavigationController *ads = [[UINavigationController alloc] initWithRootViewController:AdPage(MAAdView.class)];
+    UINavigationController *ads = [[UINavigationController alloc] initWithRootViewController:self.withoutBanner ? [UIViewController new] : AdPage(MAAdView.class)];
     ads.navigationBar.hidden = YES;
     [self addChildViewController:ads];
     [slot addSubview:ads.view];
@@ -141,7 +142,10 @@ static UIViewController *AdPage(Class bannerClass) {
     [NSLayoutConstraint activateConstraints:@[
         self.backgroundHeight, [slot.widthAnchor constraintEqualToConstant:320], [slot.heightAnchor constraintEqualToConstant:50],
         [slot.topAnchor constraintEqualToAnchor:self.background.topAnchor], [slot.centerXAnchor constraintEqualToAnchor:self.background.centerXAnchor]]];
-    self.additionalSafeAreaInsets = UIEdgeInsetsMake(0, 0, 50, 0);
+}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    self.additionalSafeAreaInsets = UIEdgeInsetsMake(0, 0, 50, 0); // reserved again on every appearance
 }
 - (void)viewWillLayoutSubviews {
     [super viewWillLayoutSubviews];
@@ -215,7 +219,30 @@ static UIViewController *AdPage(Class bannerClass) {
             [self wait:1.3 then:^{
                 Check(stacked.background.hidden && !stacked.content.hidden && CGRectGetMaxY(stacked.content.frame) == CGRectGetHeight(stacked.view.bounds), @"stack: arranged ad background collapses");
                 Check(stacked.additionalSafeAreaInsets.bottom == 0, @"stack: reserved 50pt released");
-                [self testHierarchies];
+                [self testReappearance:stacked];
+            }];
+        }];
+    }];
+}
+
+// Closing a full-screen modal reserves the slot again, and no supported banner may follow.
+- (void)testReappearance:(StackHost *)host {
+    UIViewController *modal = [UIViewController new];
+    modal.modalPresentationStyle = UIModalPresentationFullScreen;
+    [host presentViewController:modal animated:NO completion:^{
+        [host dismissViewControllerAnimated:NO completion:^{
+            [self wait:0.3 then:^{
+                printf("INFO inset after reappearing=%.1f\n", host.additionalSafeAreaInsets.bottom);
+                Check(host.additionalSafeAreaInsets.bottom == 0, @"reappear: released space is not reserved again");
+                host.additionalSafeAreaInsets = UIEdgeInsetsMake(0, 0, 20, 0);
+                Check(host.additionalSafeAreaInsets.bottom == 20, @"reappear: other inset values still work");
+                StackHost *other = [StackHost new];
+                other.withoutBanner = YES;
+                self.window.rootViewController = other;
+                [self wait:0.3 then:^{
+                    Check(other.additionalSafeAreaInsets.bottom == 50 && !other.background.hidden, @"reappear: other instances of the class are unaffected");
+                    [self testHierarchies];
+                }];
             }];
         }];
     }];

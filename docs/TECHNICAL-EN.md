@@ -119,9 +119,16 @@ The slot and its background are hidden, and `additionalSafeAreaInsets` is reset 
 it matches the banner height within 0.5pt**. If the space is not reserved through the safe area,
 the app's fixed height constraint is set to 0.
 
+Some apps reserve the same space again every time the screen reappears (`viewWillAppear`), for
+example after a full-screen view is closed. Unless another supported banner follows, there is no
+later chance to collapse it. So on a screen whose safe area was released, a new reservation of the
+same amount is refused while the hidden slot stays hidden (`ABKeepInsetsReleased`). Only that
+screen's concrete class is hooked; `UIViewController` as a whole and other instances of the class
+are unaffected. If the app shows the slot again itself, the reservation goes through.
+
 Implementation notes:
 
-- If the app writes a value back, it is not chased. Overwriting on every layout pass would freeze
+- Otherwise, if the app writes a value back, it is not chased. Overwriting on every layout pass would freeze
 - UIKit's own `UIView-Encapsulated-Layout-Height` is a plain `NSLayoutConstraint` instance. It is
   restored whenever it is changed, so only views whose
   `translatesAutoresizingMaskIntoConstraints` is `NO` are considered
@@ -140,7 +147,10 @@ Implementation notes:
   reserves 50pt through `additionalSafeAreaInsets`, the user confirmed that the slot disappears,
   does not return after switching tabs, and leaves other UI unaffected. The log shows the matching
   `collapse` and `release` entries
-- Simulator only: the sibling-background structure, fixed-height slots, collapsing again after an
+- In a log of the same app left open for about two minutes, the slot stayed collapsed. No ad
+  refresh or screen reappearance occurred in that time
+- Simulator only: the space staying released after a screen reappears, the sibling-background
+  structure, fixed-height slots, collapsing again after an
   ad refresh, and iPad (`Tests/BannerSlotTests.m`)
 - The `[SLOT]` log lines show what was collapsed or why it was skipped
 
