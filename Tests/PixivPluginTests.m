@@ -125,10 +125,20 @@ __attribute__((objc_runtime_name("_TtC6Legacy39IllustDetailsAdvertisementTableVi
 @end
 @implementation WorkAdCell
 @end
+__attribute__((objc_runtime_name("_TtC3Ads24RectangleAdTableViewCell")))
+@interface ListAdCell : UITableViewCell
+@end
+@implementation ListAdCell
+@end
 __attribute__((objc_runtime_name("_TtC6Legacy33TableViewModelTableViewController")))
 @interface ModelPage : UITableViewController
 @property NSMutableArray<NSArray *> *sections; // @[kind, height]
+@property NSInteger listRows; // the "list" section: every 18th row is an ad, as in the app
+@property CGFloat listAdHeight;
 @end
+static BOOL IsListAd(NSInteger row) {
+    return (row + 1) % 18 == 0;
+}
 @implementation ModelPage
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -137,23 +147,33 @@ __attribute__((objc_runtime_name("_TtC6Legacy33TableViewModelTableViewController
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     [self.tableView registerClass:UITableViewCell.class forCellReuseIdentifier:@"text"];
     [self.tableView registerClass:WorkAdCell.class forCellReuseIdentifier:@"ad"];
+    [self.tableView registerClass:ListAdCell.class forCellReuseIdentifier:@"listAd"];
+    self.listRows = 36;
+    self.listAdHeight = 430.0 * 250 / 300 + 38; // 396.33..., as on the device
     // The caption has the same height as the ad on purpose.
     self.sections = [@[@[@"image", @600], @[@"caption", @345], @[@"comments", @64], @[@"ad", @345], @[@"related", @50]] mutableCopy];
-    for (NSUInteger i = 0; i < 10; i++) {
-        [self.sections addObject:@[@"grid", @216]];
-    }
+    [self.sections addObject:@[@"list", @201.5]];
+}
+- (BOOL)isList:(NSInteger)section {
+    return [self.sections[(NSUInteger)section][0] isEqualToString:@"list"];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table {
     return (NSInteger)self.sections.count;
 }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-    return 1;
+    return [self isList:section] ? self.listRows : 1;
 }
 - (CGFloat)tableView:(UITableView *)table heightForRowAtIndexPath:(NSIndexPath *)path {
+    if ([self isList:path.section] && IsListAd(path.row)) {
+        return self.listAdHeight;
+    }
     return [self.sections[(NSUInteger)path.section][1] doubleValue];
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     NSString *kind = self.sections[(NSUInteger)path.section][0];
+    if ([self isList:path.section] && IsListAd(path.row)) {
+        return [table dequeueReusableCellWithIdentifier:@"listAd" forIndexPath:path];
+    }
     UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:[kind isEqualToString:@"ad"] ? @"ad" : @"text" forIndexPath:path];
     cell.textLabel.text = kind;
     return cell;
@@ -171,6 +191,9 @@ __attribute__((objc_runtime_name("_TtC6Legacy32IllustDetailsTableViewController"
 @implementation SceneDelegate
 - (void)after:(dispatch_block_t)block {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), block);
+}
+- (void)soon:(dispatch_block_t)block {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), block);
 }
 - (void)check:(UIViewController<AdHost> *)host label:(NSString *)label {
     CGFloat gap = CGRectGetHeight(host.view.bounds) - CGRectGetMaxY(host.content.frame);
@@ -257,19 +280,74 @@ __attribute__((objc_runtime_name("_TtC6Legacy32IllustDetailsTableViewController"
     [self after:^{
         CGFloat height = CGRectGetHeight([self row:@"notice" in:page]);
         Check(height == 345, [NSString stringWithFormat:@"work page: a row that replaces the ad is shown (height=%.0f)", height]);
-        [self testOtherTable];
+        [self testList:@[WorkPage.class, ModelPage.class]];
     }];
 }
-// The parent class is shared by other screens, so it must not be affected.
-- (void)testOtherTable {
-    ModelPage *page = [ModelPage new];
+// Ads repeat down the list, including in rows that are loaded later. Other screens share this list.
+- (CGRect)listRow:(NSInteger)row in:(ModelPage *)page {
+    return [page.tableView rectForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:(NSInteger)page.sections.count - 1]];
+}
+- (void)visitListAds:(NSArray<NSNumber *> *)rows in:(ModelPage *)page then:(dispatch_block_t)block {
+    if (rows.count == 0) {
+        block();
+        return;
+    }
+    // Stop short of the ad first, so that it comes in from the bottom as when scrolling.
+    CGFloat top = CGRectGetMinY([self listRow:rows.firstObject.integerValue in:page]);
+    [page.tableView setContentOffset:CGPointMake(0, top - CGRectGetHeight(page.tableView.bounds) + 60) animated:NO];
+    [self soon:^{
+        [page.tableView setContentOffset:CGPointMake(0, top - 300) animated:NO];
+        [self soon:^{ [self visitListAds:[rows subarrayWithRange:NSMakeRange(1, rows.count - 1)] in:page then:block]; }];
+    }];
+}
+- (void)checkList:(ModelPage *)page label:(NSString *)label {
+    [page.tableView layoutIfNeeded];
+    NSMutableArray *ads = [NSMutableArray array];
+    BOOL adsOK = YES, othersOK = YES;
+    for (NSInteger row = 0; row < page.listRows; row++) {
+        CGFloat height = CGRectGetHeight([self listRow:row in:page]);
+        if (IsListAd(row)) {
+            adsOK = adsOK && fabs(height - (expectCollapsed ? 0 : page.listAdHeight)) < 0.1;
+            [ads addObject:[NSString stringWithFormat:@"%.1f", height]];
+        } else {
+            othersOK = othersOK && fabs(height - 201.5) < 0.1;
+        }
+    }
+    for (UITableViewCell *cell in page.tableView.visibleCells) {
+        BOOL hidden = cell.hidden || cell.contentView.hidden;
+        adsOK = adsOK && (![cell isKindOfClass:ListAdCell.class] || hidden == expectCollapsed);
+        othersOK = othersOK && ([cell isKindOfClass:ListAdCell.class] || !hidden);
+    }
+    Check(adsOK, [NSString stringWithFormat:@"%@: ad rows (heights=%@)", label, [ads componentsJoinedByString:@","]]);
+    Check(othersOK, [NSString stringWithFormat:@"%@: other rows are unchanged", label]);
+}
+- (void)testList:(NSArray<Class> *)classes {
+    if (classes.count == 0) {
+        printf("%s failures=%ld\n", failures ? "RESULT FAILED" : "RESULT PASSED", (long)failures);
+        fflush(stdout);
+        exit(failures ? 1 : 0);
+    }
+    ModelPage *page = [classes.firstObject new];
+    NSString *name = classes.firstObject == WorkPage.class ? @"work page list" : @"other list";
     self.window.rootViewController = page;
     [self after:^{
-        [self scroll:page to:@"comments" then:^{
-            Check(CGRectGetHeight([self row:@"ad" in:page]) == 345, @"other screens with the same parent class are unaffected");
-            printf("%s failures=%ld\n", failures ? "RESULT FAILED" : "RESULT PASSED", (long)failures);
-            fflush(stdout);
-            exit(failures ? 1 : 0);
+        [self visitListAds:@[@17, @35] in:page then:^{
+            [self checkList:page label:name];
+            NSMutableArray *added = [NSMutableArray array];
+            for (NSInteger row = page.listRows; row < 54; row++) {
+                [added addObject:[NSIndexPath indexPathForRow:row inSection:(NSInteger)page.sections.count - 1]];
+            }
+            page.listRows = 54;
+            [page.tableView insertRowsAtIndexPaths:added withRowAnimation:UITableViewRowAnimationNone];
+            [self visitListAds:@[@53] in:page then:^{
+                [self checkList:page label:[name stringByAppendingString:@" after loading more"]];
+                page.listAdHeight += 100.0 / 3; // the ad height follows the width, e.g. on rotation
+                [page.tableView reloadData];
+                [self visitListAds:@[@17, @35, @53] in:page then:^{
+                    [self checkList:page label:[name stringByAppendingString:@" after the ad height changes"]];
+                    [self testList:[classes subarrayWithRange:NSMakeRange(1, classes.count - 1)]];
+                }];
+            }];
         }];
     }];
 }

@@ -201,7 +201,7 @@ lines in the log and that toolbars, tab bars and lists are unaffected after ad r
 ## pixiv plugin
 
 ```sh
-Tests/run_pixiv_plugin_tests.sh /tmp/lcab-pixiv <booted-simulator-udid>
+Tests/run_pixiv_plugin_tests.sh /tmp/lcab-pixiv <booted-simulator-udid> [second-booted-udid]
 ```
 
 Builds the core and the plugin as separate dylibs and loads them with `dlopen`, as LiveContainer
@@ -209,5 +209,7 @@ does. Four runs must each print `RESULT PASSED`: core first, plugin first, plugi
 and an unrelated app. The first two expect the slot to collapse even though no ad ever arrives; the
 other two are the control and expect it to stay. Each run also covers the ad row in a work page: only
 that row collapses, it stays collapsed when rows move or the table reloads, a same-height row that
-replaces it is shown, and other screens with the same parent class are unaffected. The screens are look-alikes, so also check the
+replaces it is shown. The ad rows that repeat in lists are checked in the work page and in another
+list: they collapse while other rows keep their height, also after loading more rows and after the ad
+height changes. A second simulator splits the runs and halves the time. The screens are look-alikes, so also check the
 `[PLUGIN]` lines and the real app on a device after an app update.

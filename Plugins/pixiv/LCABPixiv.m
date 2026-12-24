@@ -46,20 +46,28 @@ static void CollapseAfter(const LCABPluginAPI *api, Class cls, NSString *name) {
     api->log([NSString stringWithFormat:@"pixiv: %@.%@ -> %@", NSStringFromClass(cls), name, ok ? @"OK" : @"NG"]);
 }
 
-#pragma mark - 作品ページ内の自社広告
+#pragma mark - 一覧に挟まる広告の行
 
+// 作品ページの自社広告(1行)と、関連作品などの一覧に18行ごとに入る広告を、行ごと畳む。
 // 行の高さはセルを作る前にまとめて計算されるため、その時点ではどれが広告か分からない。高さから
 // 推測すると同じ高さの本文を消しうるので、広告専用のセルが作られてから、その行だけを畳む。
-@interface LCABPixivAdRow : NSObject
-@property (nonatomic, weak) UITableViewCell *cell;
-@property (nonatomic, nullable) NSIndexPath *path;
-@property (nonatomic) CGFloat height; // アプリが本来返す高さ。行がずれたときに別の行を畳まないための照合用
+@interface LCABPixivAdRows : NSObject
+@property (nonatomic, readonly) NSHashTable<UITableViewCell *> *cells; // 作られた広告セル(弱参照)
+// 畳む行と、アプリが本来返す高さ。行がずれたときに別の行を畳まないよう、高さも照合する。
+@property (nonatomic, readonly) NSMutableDictionary<NSIndexPath *, NSNumber *> *heights;
 @property (nonatomic) BOOL checking;
-@property (nonatomic) BOOL replaced; // 記録した位置に広告以外の行が来た
+@property (nonatomic) BOOL replaced; // 畳んだ位置に広告以外の行が来た
 @end
-@implementation LCABPixivAdRow
+@implementation LCABPixivAdRows
+- (instancetype)init {
+    if ((self = [super init])) {
+        _cells = [NSHashTable weakObjectsHashTable];
+        _heights = [NSMutableDictionary dictionary];
+    }
+    return self;
+}
 @end
-static char kAdRowKey;
+static char kAdRowsKey;
 
 /// アプリの更新途中に計算し直すと、行数の不一致で例外になる。
 static BOOL TableMatchesDataSource(UITableView *table) {
@@ -75,80 +83,122 @@ static BOOL TableMatchesDataSource(UITableView *table) {
     return YES;
 }
 
-/// 広告セルの現在位置を確かめ、変わっていれば高さを計算し直す。
-static void UpdateAdRow(UITableView *table, LCABPixivAdRow *row) {
-    NSIndexPath *path = row.cell ? [table indexPathForCell:row.cell] : nil;
-    // 画面外に出ただけなら位置は分からないので、記録を残す。捨てると余白が戻り、表示位置もずれる。
-    if ((!path && !row.replaced) || (path && [path isEqual:row.path]) || !TableMatchesDataSource(table)) {
+/// 広告セルの現在位置を確かめ、まだ畳んでいない行があれば高さを計算し直す。
+/// 画面外のセルは位置が分からないので、記録を残す。捨てると余白が戻り、表示位置もずれる。
+static void UpdateAdRows(UITableView *table, LCABPixivAdRows *rows, CGFloat (^appHeight)(NSIndexPath *)) {
+    if (!TableMatchesDataSource(table)) {
         return;
     }
-    CGFloat height = path ? CGRectGetHeight([table rectForRowAtIndexPath:path]) : 0;
-    if (path && height <= 0) {
-        return;
+    BOOL changed = rows.replaced;
+    for (UITableViewCell *cell in rows.cells.allObjects) {
+        NSIndexPath *path = [table indexPathForCell:cell];
+        if (!path || CGRectGetHeight([table rectForRowAtIndexPath:path]) <= 0) {
+            continue;
+        }
+        // 表の座標から求めた高さには端数の誤差が出るため、照合用にはアプリの返す値を覚える。
+        NSNumber *height = @(appHeight(path));
+        if (![rows.heights[path] isEqual:height]) {
+            rows.heights[path] = height;
+            changed = YES;
+        }
     }
-    row.path = path;
-    row.height = height;
-    row.replaced = NO;
-    [UIView performWithoutAnimation:^{
-        [table beginUpdates];
-        [table endUpdates];
-    }];
+    rows.replaced = NO;
+    if (changed) {
+        [UIView performWithoutAnimation:^{
+            [table beginUpdates];
+            [table endUpdates];
+        }];
+    }
 }
 
 /// 行の増減や再読み込みが済んでから、1回だけ位置を確かめる。
-static void ScheduleAdRowCheck(UITableView *table, LCABPixivAdRow *row) {
-    if (!row || row.checking) {
+static void ScheduleAdRowsCheck(UITableView *table, LCABPixivAdRows *rows, CGFloat (^appHeight)(NSIndexPath *)) {
+    if (!rows || rows.checking) {
         return;
     }
-    row.checking = YES;
+    rows.checking = YES;
     __weak UITableView *weakTable = table;
     dispatch_async(dispatch_get_main_queue(), ^{
-        row.checking = NO;
+        rows.checking = NO;
         if (weakTable) {
-            UpdateAdRow(weakTable, row);
+            UpdateAdRows(weakTable, rows, appHeight);
         }
     });
 }
 
-static void HideWorkPageAd(const LCABPluginAPI *api) {
-    Class page = NSClassFromString(@"Legacy.IllustDetailsTableViewController");
-    Class adCell = NSClassFromString(@"Legacy.IllustDetailsAdvertisementTableViewCell");
-    if (!page || !adCell) {
-        api->log(@"pixiv: work page ad not found");
+static void HideAdRows(const LCABPluginAPI *api) {
+    // 作品ページ、ランキング、検索結果などの一覧に共通の親クラス。
+    Class page = NSClassFromString(@"Legacy.TableViewModelTableViewController");
+    NSMutableArray<Class> *adCells = [NSMutableArray array];
+    for (NSString *name in @[@"Legacy.IllustDetailsAdvertisementTableViewCell", @"Ads.RectangleAdTableViewCell", @"Ads.NativeAdTableViewCell"]) {
+        Class cls = NSClassFromString(name);
+        if (cls) {
+            [adCells addObject:cls];
+        } else {
+            api->log([NSString stringWithFormat:@"pixiv: %@ not found", name]);
+        }
+    }
+    if (!page || adCells.count == 0) {
+        api->log(@"pixiv: ad rows not found");
         return;
     }
+    SEL heightSelector = @selector(tableView:heightForRowAtIndexPath:);
+    __block IMP originalHeight = NULL;
+    CGFloat (^appHeight)(UIViewController *, UITableView *, NSIndexPath *) = ^CGFloat(UIViewController *host, UITableView *table, NSIndexPath *path) {
+        return ((CGFloat (*)(id, SEL, id, id))originalHeight)(host, heightSelector, table, path);
+    };
+    void (^scheduleCheck)(UIViewController *, UITableView *) = ^(UIViewController *host, UITableView *table) {
+        __weak UIViewController *weakHost = host;
+        __weak UITableView *weakTable = table;
+        ScheduleAdRowsCheck(table, objc_getAssociatedObject(host, &kAdRowsKey), ^CGFloat(NSIndexPath *path) {
+            UIViewController *strongHost = weakHost;
+            UITableView *strongTable = weakTable;
+            return strongHost && strongTable ? appHeight(strongHost, strongTable, path) : 0;
+        });
+    };
+    IMP heightHook = imp_implementationWithBlock(^CGFloat(UIViewController *host, UITableView *table, NSIndexPath *path) {
+        CGFloat height = appHeight(host, table, path);
+        LCABPixivAdRows *rows = objc_getAssociatedObject(host, &kAdRowsKey);
+        if (!rows) {
+            return height;
+        }
+        // 上に行が増えると、広告はセルを作り直さずに位置だけ変わる。そのときも高さは計算し直される。
+        if (!rows.checking) {
+            scheduleCheck(host, table);
+        }
+        NSNumber *adHeight = rows.heights[path];
+        return adHeight && adHeight.doubleValue == height ? 0 : height;
+    });
+
     SEL cellSelector = @selector(tableView:cellForRowAtIndexPath:);
     __block IMP originalCell = NULL;
     IMP cellHook = imp_implementationWithBlock(^UITableViewCell *(UIViewController *host, UITableView *table, NSIndexPath *path) {
         UITableViewCell *cell = ((UITableViewCell *(*)(id, SEL, id, id))originalCell)(host, cellSelector, table, path);
-        LCABPixivAdRow *row = objc_getAssociatedObject(host, &kAdRowKey);
-        if ([cell isKindOfClass:adCell]) {
-            if (!row) {
-                row = [LCABPixivAdRow new];
-                objc_setAssociatedObject(host, &kAdRowKey, row, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        LCABPixivAdRows *rows = objc_getAssociatedObject(host, &kAdRowsKey);
+        BOOL isAd = NO;
+        for (Class cls in adCells) {
+            isAd = isAd || [cell isKindOfClass:cls];
+        }
+        if (isAd) {
+            if (!rows) {
+                rows = [LCABPixivAdRows new];
+                objc_setAssociatedObject(host, &kAdRowsKey, rows, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             }
-            row.cell = cell;
+            [rows.cells addObject:cell];
             cell.contentView.hidden = YES;
             cell.clipsToBounds = YES;
-            row.replaced = NO;
-        } else if ([row.path isEqual:path]) {
-            row.replaced = YES;
+        } else if (rows.heights[path]) {
+            [rows.heights removeObjectForKey:path];
+            rows.replaced = YES;
         }
-        ScheduleAdRowCheck(table, row);
+        if (rows && !rows.checking) {
+            scheduleCheck(host, table);
+        }
         return cell;
-    });
-    SEL heightSelector = @selector(tableView:heightForRowAtIndexPath:);
-    __block IMP originalHeight = NULL;
-    IMP heightHook = imp_implementationWithBlock(^CGFloat(UIViewController *host, UITableView *table, NSIndexPath *path) {
-        CGFloat height = ((CGFloat (*)(id, SEL, id, id))originalHeight)(host, heightSelector, table, path);
-        LCABPixivAdRow *row = objc_getAssociatedObject(host, &kAdRowKey);
-        // 上に行が増えると、広告はセルを作り直さずに位置だけ変わる。そのときも高さは計算し直される。
-        ScheduleAdRowCheck(table, row);
-        return [row.path isEqual:path] && row.height == height ? 0 : height;
     });
     // 高さ側を先に差し込む。セル側だけが有効になると、空白の行が残る。
     BOOL ok = api->hookMethod(page, heightSelector, heightHook, &originalHeight) && api->hookMethod(page, cellSelector, cellHook, &originalCell);
-    api->log([NSString stringWithFormat:@"pixiv: work page ad -> %@", ok ? @"OK" : @"NG"]);
+    api->log([NSString stringWithFormat:@"pixiv: ad rows (%lu cell types) -> %@", (unsigned long)adCells.count, ok ? @"OK" : @"NG"]);
 }
 
 #pragma mark - 開始
@@ -170,6 +220,6 @@ static void LCABPixivEntry(void) {
                 CollapseAfter(api, cls, name);
             }
         }
-        HideWorkPageAd(api);
+        HideAdRows(api);
     });
 }

@@ -18,7 +18,7 @@ A plugin does nothing without the core, and does nothing in any other app.
 
 | File | App | What it does |
 |---|---|---|
-| `LCAB-pixiv.dylib` | pixiv (`net.pxv.iphone`) | Collapses the ad slot at the bottom, including an empty slot left when no ad arrives and pixiv's own ads. Also hides pixiv's own ad inside work pages, together with its space |
+| `LCAB-pixiv.dylib` | pixiv (`net.pxv.iphone`) | Collapses the ad slot at the bottom, including an empty slot left when no ad arrives and pixiv's own ads. Also hides pixiv's own ad inside work pages and the ad rows inserted into lists such as related works, together with their space |
 
 ## Checking that it works
 

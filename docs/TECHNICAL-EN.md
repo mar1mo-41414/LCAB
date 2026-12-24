@@ -156,20 +156,25 @@ orders, a missing core, and an unrelated app.
 
 When an ad is one row of a list, hiding its cell leaves the row height behind as blank space.
 `LCAB-pixiv.dylib` hooks `tableView:heightForRowAtIndexPath:` and
-`tableView:cellForRowAtIndexPath:` on the target screen's class only, and makes the ad row 0pt
-high. The parent class is shared with other screens, so it is left alone.
+`tableView:cellForRowAtIndexPath:` on the parent class shared by the list screens, and makes the ad
+row 0pt high. The parent is used because several screens insert the same ad. Only rows that use a
+dedicated ad cell are touched, so screens without ads are unaffected.
 
 - Heights are computed before cells exist, so the ad row cannot be identified at that point.
   Guessing from the height could hide content of the same height, so the row is recomputed only
   after the ad's own cell class has been created
 - When rows are added above, the cell only moves and is not created again. Each height
   recomputation therefore triggers a check of where the cell is now
+- Ads repeat every fixed number of rows, so more appear as the list loads. Each row is tracked
+- The height used for matching is the value the app's method returns. A height derived from table
+  coordinates carries rounding error and does not match for rows such as 396.33pt
 - If another kind of row takes the ad's position, the record is dropped and its height restored
 - Recomputing in the middle of an app update would throw because of mismatched row counts, so it
   only runs when the counts agree
 
-This has only been checked with look-alike screens in the simulator. The app still requests the ad
-as before.
+The user confirmed on a device that the single ad row in work pages disappears. The repeating ad
+rows in lists have only been checked with look-alike screens in the simulator. The app still
+requests the ads as before.
 
 ### Before an ad arrives, and AdGeneration (ADG)
 
