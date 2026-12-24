@@ -97,7 +97,8 @@ limitations.
 ## Checking the diagnostic log
 
 `Documents/lcadblocker.log` records hook install results and which hooks actually fired
-(overwritten on every process launch, so it always holds only the most recent run). Useful when
+(overwritten on every process launch, so it always holds only the most recent run). It starts with
+the app name, bundle ID, app version and LCAdBlocker version. Useful when
 investigating an ad that isn't getting blocked, or when filing an Issue.
 
 To pull it out of a LiveContainer app:

@@ -6,8 +6,11 @@ include $(THEOS)/makefiles/common.mk
 
 LIBRARY_NAME = LCAdBlocker
 
+# devタグを拾わないようvから始まるタグに限定する。例: v1.0.9 / v1.0.9-7-g1234567
+LCAB_VERSION := $(shell git describe --tags --match 'v*' --always --dirty 2>/dev/null || echo unknown)
+
 LCAdBlocker_FILES = $(wildcard Sources/*.m)
-LCAdBlocker_CFLAGS = -fobjc-arc -Wall -ISources
+LCAdBlocker_CFLAGS = -fobjc-arc -Wall -ISources -DAB_TWEAK_VERSION=\"$(LCAB_VERSION)\"
 LCAdBlocker_FRAMEWORKS = UIKit Foundation StoreKit AVFoundation
 LCAdBlocker_LIBRARY_EXTENSION = .dylib
 LCAdBlocker_INSTALL_PATH = /usr/lib

@@ -20,6 +20,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Tweakのバージョンをタグから作るため
 
       - name: Install ldid
         run: brew install ldid
